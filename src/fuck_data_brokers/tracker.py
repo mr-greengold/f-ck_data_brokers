@@ -173,6 +173,7 @@ SILENCE_DAYS, AGAIN_DAYS = 14, 180
 def chase(state):
     """Reminders for brokers that went quiet, and where to complain about the ones that refused twice or never answered."""
     profile, out, skipped = person.need_profile(state), {'reminders': [], 'complaints': []}, set(state.get('skip', []))
+    queued = {item['ref'] for item in state.get('mail', [])}
     for request in [r for r in state['requests'].values() if r['broker'] not in skipped]:  # a broker you skip is never written to
         broker, waiting = state['brokers'][request['broker']], request['state'] in ('sent', 'acknowledged', 'answered')
         if waiting and request['due_at'] and request['due_at'] < clock.now() and not request.get('reminded'):
@@ -186,6 +187,8 @@ def chase(state):
                 request.update(state='form', via='form', body=body, reminded=clock.now())
                 records.log(request, 'Reminder placed on your forms page.')
                 out['reminders'].append({'ref': request['ref'], 'broker': broker['name'], 'form': formcheck.request_form(state, request), 'body': body})
+            continue
+        if request['ref'] in queued:  # a reminder or notice still waiting to go has not been ignored: nobody has it yet (issue 113)
             continue
         regulator, how = laws.REGULATOR[request['law']]
         why = ('refused twice and ignored the final notice' if 'final_notice' in request['answers'] and request.get('notice_due', 0) < clock.now() and request['state'] not in ('done', 'no_record') else
@@ -211,7 +214,10 @@ def routine(state, limit=20, send=False, read=False):
     prepare_forms(state, limit)
     if read:
         try:
-            done['notes'].append(str(len(inbound.inbox(state))) + ' new replies read from your mailbox.')
+            missing = []
+            done['notes'].append(str(len(inbound.inbox(state, missing=missing))) + ' new replies read from your mailbox.')
+            if missing:
+                done['notes'].append(inbound.MISSING_FOLDERS + ', '.join(missing))
         except Exception as problem:  # whatever went wrong there, the rest of the run still happens
             done['notes'].append('Your mailbox was not read: ' + (str(problem) or type(problem).__name__)[:200])
     chased = chase(state)

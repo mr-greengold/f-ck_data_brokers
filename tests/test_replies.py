@@ -4,8 +4,9 @@ import contextlib
 import io
 import textwrap
 from pathlib import Path
+from unittest import mock
 
-from fuck_data_brokers import cli, clock, errors, laws, records, replies, storage, templates, tracker
+from fuck_data_brokers import cli, clock, errors, inbound, laws, records, replies, roster, storage, templates, tracker
 
 from .support import FdbCase
 
@@ -114,6 +115,10 @@ class ReplyTests(FdbCase):
             'Thanks for getting in touch with us. We aim to get back to all of our customers within 24 hours.': 'received',
             'Your request has been successfully submitted. Your Request ID is shown below.': 'received',
             'If you are asking us to delete your personal data, we can confirm that we will delete all personal data associated with your email.': 'received',
+            'If you are a US resident writing about your rights under state privacy laws, you should submit your request using our webforms. More information about our privacy policies can be found at: https://example.com/privacy/.': 'use_form',
+            'To submit a request to opt out, delete, or access personal information, please use our online privacy request form. All other fields are optional, though providing additional identifiers helps us locate and match your information.': 'use_form',
+            'Thank you for submitting our online privacy request form. Your request has been received and will be processed.': 'received',
+            'We have received your request through our online privacy request form. Your personal information has been deleted.': 'done',
         }
         # And what those wider rules must leave alone: "we could not find you" followed by a demand is still the demand, so it
         # gets its answer; thanks for a form is a receipt; a contact form in a footer is not a demand; a deletion is still done.
@@ -178,6 +183,31 @@ class ReplyTests(FdbCase):
             # Asking you to look is not saying nothing is held, and a reference number that does not exist is not you.
             "Please search our site. If you don't see any records about you, there is nothing for us to remove.": 'unclear',
             'The reference number you quoted does not exist in our system. Please submit your request through our privacy portal.': 'use_form',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_saying_we_did_not_ask_is_not_asking(self):
+        # Brokers' own wording, trimmed, names taken out. Each was read as the demand it denies, and got a letter about
+        # an ID or details nobody had asked for, then a final notice.
+        for text, kind in {
+            'Hello, We have not asked for any additional information. We processed and completed your request. We found no record matching the details you provided.': 'no_record',
+            'The portal does not require government-issued identification. Please submit your request through our privacy portal.': 'use_form',
+            "We didn't ask for your passport. Your data has been deleted.": 'done',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+        # A broker that quotes the letter back to deny it: whatever it is, it is not a demand for ID.
+        quoted = ('Your message also states that we required a government identity document. We do not require government '
+                  'identification to submit a privacy request. Alternatively, the request may be submitted through our Data Rights Portal.')
+        self.assertNotEqual(replies.classify(quoted), 'wants_id')
+        # A demand is still a demand, after a denial or without one.
+        for text, kind in {
+            'We do not require a passport, but please provide your date of birth and address so we can locate you.': 'wants_details',
+            'We do not require a notarized form. To proceed, please send a copy of your government-issued photo ID.': 'wants_id',
+            'We do not require a notarized letter - please send a copy of your government-issued photo ID.': 'wants_id',
+            'We do not require a notarized letter—please send a copy of your government-issued photo ID.': 'wants_id',
+            'We do not ask for much: please send a copy of your government-issued ID.': 'wants_id',
+            'We need additional information to locate your record.': 'wants_details',
+            'We require a copy of your passport.': 'wants_id',
         }.items():
             self.assertEqual(replies.classify(text), kind, text)
 
@@ -263,6 +293,49 @@ class ReplyTests(FdbCase):
                      "You'll receive an email once we confirm that your information has been removed."):
             self.assertNotEqual(replies.classify(text), 'done', text)
 
+    def test_only_a_deletion_said_plainly_closes_a_request(self):
+        # Issue 111: a wrong close stops the reminders and the complaint, so a denial, a hedge, a promise or a condition
+        # is never read as done or as nothing held.
+        for text, kind in {
+            'We were unable to verify your identity, so no data was deleted.': 'refused',
+            'We cannot confirm that your data has been deleted.': 'unclear',
+            'Your data may have been removed already.': 'unclear',
+            'Your request has been processed. We will delete your data in our next update.': 'received',
+            'If we hold any records, they have been deleted.': 'unclear',
+            'If you were in our database, you have been removed.': 'unclear',
+            'We have processed your opt-out request. We retain your information for other purposes and have not deleted it.': 'refused',
+            'We have no record of receiving your request.': 'unclear',
+            'We did not find any records under this email. We cannot confirm whether we hold information under another email.': 'unclear',
+            'If no records matching your information are found, there is nothing to delete.': 'unclear',
+            # ... while a deletion or an empty search said plainly still closes it, with a condition about something else beside it,
+            'We can confirm that your data has been deleted.': 'done',
+            'Your data was deleted, if any existed.': 'done',
+            'If you have any questions, contact us. Your data has been deleted.': 'done',
+            'We could not find any records. If you believe this is wrong, reply to this email.': 'no_record',
+            'We have no record of you in our systems.': 'no_record',
+            # ... and how to ask next time is not the answer to this request (PR 105).
+            'Your personal information has been deleted. For any future request, please use our online privacy request form.': 'done',
+            'We have received your request. For future requests, please use our online form.': 'received',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+        # A rule someone taught reads the same words as the built-in rule for its meaning, so it cannot bring a later
+        # email's promise back as a deletion, nor close a request a reply says was not deleted.
+        taught = [['done', 'has been deleted'], ['no_record', 'any records under this email']]
+        self.assertEqual(replies.classify('Your data has been deleted.', taught), 'done')
+        self.assertNotEqual(replies.classify('We will send an email confirming that your data has been deleted.', taught), 'done')
+        self.assertEqual(replies.classify('Nothing has been deleted yet, and nothing has been deleted from backups.', taught), 'unclear')
+        self.assertEqual(replies.classify('We did not find any records under this email. We cannot confirm whether we hold any under another.', taught), 'unclear')
+        # Our own reminder, quoted back by a helpdesk that re-spaced it and curled its quote marks, is still ours: what is
+        # left is the broker's words, which say nothing yet.
+        request = self.sent_request('california')
+        profile, broker = self.state['profile'], self.state['brokers'][request['broker']]
+        reminder = templates.reminder_letter(profile, broker, request['law'], request)[1]
+        mangled = ' '.join(reminder.split()).replace(',', ' ,').replace("'", '’').replace('.', ' .')
+        theirs = 'Thank you, we are still working on it.'
+        left = replies.without_our_words(theirs + '\n\n' + mangled, replies.our_letters(self.state, request))
+        self.assertNotIn('no record', left)
+        self.assertEqual(replies.classify(left), replies.classify(theirs))
+
     def test_a_reply_it_cannot_read_is_taught_once_and_read_from_then_on(self):
         request = self.sent_request('california')
         odd = 'Your file is now in the purge queue with our vendor.'
@@ -304,6 +377,10 @@ class ReplyTests(FdbCase):
         # A bounce is not silence to be chased: the request stops at "their address is dead", or moves to their form.
         bounce = 'Delivery Status Notification (Failure). Address not found. Your message was not delivered. Subject: ' + request['subject']
         self.assertEqual(replies.classify(bounce), 'bounced')
+        # Issue 115: a mail server's bounce for a domain that no longer exists, in the words Postfix and Gmail use.
+        for words in ('Undelivered Mail Returned to Sender', 'Host or domain name not found. Name service error for name=gone.example type=A: Host not found',
+                      'Delivery to the following recipient failed permanently: privacy@gone.example'):
+            self.assertEqual(replies.classify(words), 'bounced', words)
         self.assertEqual(replies.read_reply(self.state, '', bounce)['kind'], 'bounced')
         self.assertIn(request['state'], ('bounced', 'form'))
         self.assertEqual(tracker.chase(self.state)['reminders'], [])
@@ -333,6 +410,41 @@ class ReplyTests(FdbCase):
         found = replies.read_reply(self.state, request['ref'], 'This mailbox is no longer monitored. Please send your request to DPO@' + domain.upper() + ' instead.')
         self.assertEqual((broker['email'], request['state']), ('dpo@' + domain, 'draft'), 'their own domain is still believed')
 
+    def test_a_reply_that_lost_its_reference_offers_the_requests_it_may_answer(self):
+        # Issue 115: brokers rewrite subject lines, and the reference goes with them. What stays is the broker.
+        request = self.sent_request()
+        other = tracker.prepare(self.state, 1)[0]
+        tracker.mark_sent(self.state, [other['ref']])
+        broker = self.state['brokers'][request['broker']]
+        signed = 'From: Privacy Team <privacy@' + broker['email'].split('@')[1] + '>\nSubject: Your privacy request\n\nYour information has been deleted.'
+        self.assertEqual(replies.maybe_refs(self.state, signed), [request['ref']])
+        with self.assertRaises(errors.Oops) as caught:
+            replies.read_reply(self.state, '', signed)
+        self.assertIn('which request', str(caught.exception))
+        self.assertIn('may answer: ' + request['ref'] + '  ' + broker['name'] + '  sent ', str(caught.exception))
+        self.assertEqual(request['state'], 'sent', 'nothing is recorded until the person says which')
+        # Its name in the letter it quotes counts, as whole words without the legal form; a longer name does not.
+        self.assertEqual(replies.maybe_refs(self.state, 'Dear ' + broker['name'].upper() + ' LLC,\n> I am writing about'), [request['ref']])
+        self.assertNotIn(request['ref'], replies.maybe_refs(self.state, 'Dear ' + broker['name'] + '9,'))
+        # Its own mail domain comes before a name that a footer happens to carry.
+        footer = signed + '\n\nFollow us: ' + self.state['brokers'][other['broker']]['name']
+        self.assertEqual(replies.maybe_refs(self.state, footer), [request['ref'], other['ref']])
+        # Between two names, a request still open comes before one already closed.
+        both = 'Re: ' + broker['name'] + ' and ' + self.state['brokers'][other['broker']]['name']
+        self.assertEqual(replies.read_reply(self.state, request['ref'], 'Your information has been deleted.')['kind'], 'done')
+        self.assertEqual(replies.maybe_refs(self.state, both), [other['ref'], request['ref']])
+        # A mail provider's domain says nothing about which company wrote, and a reply naming none offers nothing.
+        roster.add_broker(self.state, 'Lister Of People', 'lister@freemail.example')
+        lister = tracker.prepare(self.state, 1, 'Lister Of People')[0]
+        tracker.mark_sent(self.state, [lister['ref']])
+        self.assertEqual(replies.maybe_refs(self.state, 'From: someone@freemail.example'), [lister['ref']], 'its own domain, until many share it')
+        with mock.patch.object(inbound, 'SHARED_MAIL', inbound.SHARED_MAIL | {'freemail.example'}):
+            self.assertEqual(replies.maybe_refs(self.state, 'From: someone@freemail.example\n\nWe have deleted your data.'), [])
+        self.assertEqual(replies.maybe_refs(self.state, 'We have deleted your data.'), [])
+        with self.assertRaises(errors.Oops) as caught:
+            replies.read_reply(self.state, '', 'We have deleted your data.')
+        self.assertIn('Looking the company up by name', str(caught.exception))
+
     def test_a_reply_finds_its_own_request_and_an_empty_paste_is_refused(self):
         request = self.sent_request()
         other = tracker.prepare(self.state, 1)[0]
@@ -352,6 +464,13 @@ class ReplyTests(FdbCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(['reply', str(reply)]), 0, 'a file alone is enough')
         self.assertEqual(storage.load()['requests'][other['ref']]['state'], 'no_record')
+        # Issue 113: a reference given by hand loses to a reply that names only another broker's request: nothing is recorded.
+        self.state = storage.load()
+        mixed = 'Subject: RE: ' + self.state['requests'][request['ref']]['subject'] + '\n\nWe could not verify you, so your request is denied.'
+        with self.assertRaisesRegex(errors.Oops, 'names ' + request['ref'] + r' \(Example Broker 1\), not ' + other['ref']):
+            replies.read_reply(self.state, other['ref'], mixed)
+        self.assertEqual(self.state['requests'][other['ref']]['state'], 'no_record')
+        self.assertEqual(replies.read_reply(self.state, request['ref'], mixed)['kind'], 'refused', 'the reference it names is fine')
 
     def test_a_reply_to_a_letter_sent_by_hand_and_never_recorded_is_read(self):
         """Issue 96: the letter went from the send page's Gmail button and nobody told the tool, so the broker's reply was

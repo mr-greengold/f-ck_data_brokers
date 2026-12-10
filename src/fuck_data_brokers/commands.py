@@ -228,7 +228,13 @@ def do_reply(state, ref=None, file=None):
         print('Paste the reply. Finish with a line containing only a dot.')
         text = ''.join(iter(lambda: (lambda line: '' if line.strip() == '.' else line)(sys.stdin.readline()), ''))
     if not ref and not replies.find_ref(state, text) and text.strip():
-        ref = prompts.ask('Which request is this about (the req-... reference in the subject line)')
+        maybe = replies.maybe_refs(state, text)  # issue 115: the broker rewrote the subject line and the reference went with it
+        if maybe:
+            print('\nThere is no reference in it, but it names a company you wrote to. It may answer:\n' + ''.join('  ' + str(n) + '. ' + replies.about(state, key) + '\n' for n, key in enumerate(maybe, 1)))
+        answer = prompts.ask('Which request is this about? Type its number, or the req-... reference' if maybe else
+                             'Which request is this about (the req-... reference in the subject line; "find" with the company\'s name shows it)')
+        number = prompts.menu_number(answer, len(maybe))
+        ref = maybe[number - 1] if number else answer
     result = replies.read_reply(state, ref, text)
     print('\n' + result['broker'] + ': ' + result['meaning'])
     if result['answer']:
@@ -250,8 +256,11 @@ def do_chase(state):
 
 
 def do_inbox(state):
-    found = inbound.inbox(state, None if not inbound.imap_host(person.need_profile(state)) or os.environ.get('FDB_SMTP_PASS') else prompts.read_prompt('App password for ' + state['profile']['email'] + ' (not saved): ', secret=True))
+    missing = []
+    found = inbound.inbox(state, None if not inbound.imap_host(person.need_profile(state)) or os.environ.get('FDB_SMTP_PASS') else prompts.read_prompt('App password for ' + state['profile']['email'] + ' (not saved): ', secret=True), missing=missing)
     print('\n\n'.join(item['broker'] + ': ' + item['meaning'] for item in found) or 'No new replies.')
+    if missing:
+        print('\n' + inbound.MISSING_FOLDERS + ', '.join(missing))
     if any(item['answer'] for item in found):
         print('\nYour answers are written. Send them from your send page, or run "send":\n  ' + pages.write_send_page(state))
 
@@ -356,7 +365,10 @@ def do_update_list(args):
 
 def do_find(state, text):
     found = roster.find_brokers(state, text)
-    print(''.join('  ' + broker['name'] + '  <' + (broker['email'] or 'no email, form only') + '>  ' + broker['status'] + '\n' for broker in found['brokers'])
+    # Issue 115: each letter's reference under its company, for a reply whose subject line lost it.
+    print(''.join('  ' + broker['name'] + '  <' + (broker['email'] or 'no email, form only') + '>  ' + broker['status'] + '\n'
+                  + ''.join('      ' + '  '.join(part for part in (r['ref'], 'sent ' + r['sent'] if r['sent'] else '', tracker.STATE_WORDS.get(r['state'], r['state'])) if part) + '\n' for r in broker['requests'])
+                  for broker in found['brokers'])
           + str(found['matching']) + ' brokers match.' + (' Showing the first 50.' if found['matching'] > 50 else ''))
 
 
