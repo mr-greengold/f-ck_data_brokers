@@ -12,7 +12,8 @@ REPLY_RULES = [
     ('done', r'\b(?:has|have) (?:now |since |already )?been (?:deleted|removed|erased|suppressed|opted out|processed|completed)\b|\b(?:we have|we\'ve) (?:now |since |already )?(?:deleted|removed|erased|suppressed|completed|processed|opted you out)\b|\bwe (?:deleted|removed|erased|suppressed)\b|\b(?:was|were) (?:deleted|removed|erased|suppressed)\b|\bsuccessfully (?:deleted|removed|opted|processed)\b|\brequest (?:is|has been) complete'),
     ('click_link', r'\b(?:click|follow|open|use) (?:on )?(?:the|this) (?:link|button)\b|\bverification (?:link|code)\b|\b(?:verify|confirm) your e-?mail\b|\b(?:verify|confirm)\b[^.!?]{0,60}\b(?:link|button)\b'),
     ('wants_id', r'\b(?:government[- ]issued|photo id|driver\'?s licen[cs]e|passport|identity document|proof of identity|copy of (?:your )?id|notari[sz]ed|power of attorney)\b'),
-    ('wants_details', r'\b(?:additional|more|further) (?:information|details|identifiers)\b|\b(?:insufficient|not (?:have )?(?:sufficient|enough)|(?:do|does) not have (?:sufficient|enough)) information\b|\bplease (?:provide|reply with|send)\b[^.!?]{0,80}\b(?:date of birth|address|phone|full name)\b'),
+    ('wants_details', r'\b(?:additional|more|further) (?:information|details|identifiers)\b|\b(?:insufficient|not (?:have )?(?:sufficient|enough)|(?:do|does) not have (?:sufficient|enough)) information\b|\bplease (?:provide|reply with|send)\b[^.!?]{0,80}\b(?:date of birth|address|phone|full name)\b'
+                      r'|\bwe(?: will|[\'’]ll)? (?:need|require) (?:your|the|you to provide)\b[^.!?]{0,40}?\b(?:date of birth|address|phone|full name)\b'),
     ('no_record', r'\b(?:found no|did not (?:locate|find)|(?:were|are) unable to (?:locate|find)|could not (?:find|locate)|no records? (?:matching|found|were found|was found))\b[^.!?]{0,120}\b(?:records?|information|data|match)|\b(?:have|has|hold|holds) no (?:personal )?(?:records?|data|information)\b|\b(?:provided|returned|produced) no (?:results|matches)\b|\bnot (?:found|located) (?:in|on|within) our (?:systems?|records|databases?|files|platforms?|(?:web)?sites?|services?)\b|\bnothing (?:matched|was found)\b|\b(?:do|does) not (?:have|hold) (?:any )?(?:of your )?(?:records?|data|(?:personal )?information)\b[^.!?]{0,60}\b(?:about|on|for|matching|associated)\b'
                   # Only your address, name or data "does not exist": a reference number or a mailbox that does not exist says nothing
                   # about what they hold. "We don't see any account" is left out: a listing needs no account, and "no account, so we
@@ -20,7 +21,9 @@ REPLY_RULES = [
                   r'|\b(?:e-?mail(?: address)?|address|name|data|information|details|records?|profile)\b[^.!?]{0,60}?\b(?:does|do) not exist in our (?:systems?|records|databases?|files)\b'
                   r'|(?<!\bif you )(?<!\bif we )\b(?:do not|don[\'’]?t|did not|didn[\'’]?t) (?:see|find|locate) any (?:records?|data|information|profiles?)\b'),
     ('moved', r'\b(?:instead|no longer (?:monitored|used|in use|active)|not monitored|new (?:e-?mail )?address|(?:send|direct|forward|submit|resubmit) (?:your|this|the|all|any|such)\b[^.!?]{0,60}\bto)\b[^!?]{0,260}?[\w.+-]+@[\w-]+\.\w'),
-    ('use_form', r'\b(?:web ?form|online form|our form|privacy (?:portal|center|request page)|opt[- ]?out (?:form|page|portal)|submit (?:your|the|a) request (?:through|via|using|at|on)|complete (?:the|our) (?:form|portal)|(?:do|does) not (?:accept|process)[^.!?]{0,60}(?:by|via|through|over) e-?mail|(?:sent|submitted|received) (?:by|via|through) e-?mail (?:are|is) not (?:processed|accepted)|not intended for privacy[- ]related requests|not monitored)\b|\b(?:this|the|our) (?:e-?mail address|address|inbox|mailbox)\b[^.!?]{0,40}\b(?:does not|cannot|will not) (?:accept|process|take)\b|\b(?:please|you (?:must|need to|will need to|have to))\b[^.!?]{0,80}\b(?:use|complete|submit|fill (?:in|out))\b[^.!?]{0,60}\b(?<!contact )(?:form|portal|privacy (?:choices|cent(?:er|re)))\b|\b(?:to|can|may) (?:opt[- ]?out|submit (?:a|your) request|exercise your (?:privacy )?rights)\b[^.!?]{0,80}\b(?:visit|go to|use|using)\b|\bplease visit\b[^.!?]{0,80}\b(?:opt[- ]?out|privacy|request)'),
+    # "Complete the Data Subject Rights Request Form here" opens a sentence or a step and tells you to; "we will complete the
+    # removal from our portal" is a receipt, so words between "complete the" and "form" count only at the start.
+    ('use_form', r'\b(?:web ?form|online form|our form|privacy (?:portal|center|request page)|opt[- ]?out (?:form|page|portal)|submit (?:your|the|a) request (?:through|via|using|at|on)|complete (?:the|our) (?:form|portal)|(?:^|(?<=[.!?:;)] ))complete (?:the|our) (?:[\w-]+ ){1,5}?(?:form|portal)|(?:do|does) not (?:accept|process)[^.!?]{0,60}(?:by|via|through|over) e-?mail|(?:sent|submitted|received) (?:by|via|through) e-?mail (?:are|is) not (?:processed|accepted)|not intended for privacy[- ]related requests|not monitored)\b|\b(?:this|the|our) (?:e-?mail address|address|inbox|mailbox)\b[^.!?]{0,40}\b(?:does not|cannot|will not) (?:accept|process|take)\b|\b(?:please|you (?:must|need to|will need to|have to))\b[^.!?]{0,80}\b(?:use|complete|submit|fill (?:in|out))\b[^.!?]{0,60}\b(?<!contact )(?:form|portal|privacy (?:choices|cent(?:er|re)))\b|\b(?:to|can|may) (?:opt[- ]?out|submit (?:a|your) request|exercise your (?:privacy )?rights)\b[^.!?]{0,80}\b(?:visit|go to|use|using)\b|\bplease visit\b[^.!?]{0,80}\b(?:opt[- ]?out|privacy|request)'),
     ('refused', r'\b(?:unable to (?:process|verify|honou?r|complete|fulfil)|cannot (?:process|verify|honou?r|complete|fulfil)|can\'?t (?:process|verify)|(?:is|has been|are) (?:denied|declined|rejected)|we (?:deny|decline)|not (?:subject to|covered by|applicable)|does not apply|exempt|(?:only|solely) (?:to|for) residents|will not be (?:taking action|acting) on)\b|\b(?:have|has) not (?:been )?(?:deleted|removed|erased|processed)\b|\bcannot be (?:deleted|removed|erased|processed|completed|honou?red)\b'),
     ('received', r'\b(?:received|receipt of|acknowledge|thank you for (?:contacting|your)|ticket|case (?:number|id)|(?:will|\'ll) (?:respond|review|process|get back|delete|remove|erase)|will be (?:deleted|removed|erased|suppressed|processed|completed)|(?:aim|try|strive) to (?:respond|reply|get back)|request has been (?:successfully )?(?:submitted|logged|created))\b'
                  r'|\b(?:not (?:been )?(?:completed|processed|finished) yet|(?:stays?|remains?) open|on file|in progress|pending|under review|being (?:processed|reviewed)|will (?:email|contact|notify|update|reach out to) you|will be in touch)\b'),
@@ -60,7 +63,12 @@ NOT_YET = r'\b(?:once|when|after|until|as soon as|if)\b[^,.!?;]*'
 # and nor is "if you require further details ... please visit our privacy policy": that offers details and points to a page.
 # "If you have any additional information to add, feel free to reply" invites more; it does not demand it.
 # "If additional information is needed, we will contact you" says it in the passive (issue 97).
-IF_WE_NEED = r'\bif (?:we|they|our team) (?:need|require)s?\b[^,.!?;]*|\bif (?:any )?(?:additional|more|further|other) (?:information|details|identifiers) (?:is|are) (?:needed|required|necessary)\b[^,.!?;]*|\bif you have (?:any )?(?:additional|more|further|other) (?:information|details|context)\b[^.!?;]*?\b(?:feel free|you (?:may|can)|(?:are|be) welcome)\b[^.!?;]*|\b(?:if you (?:need|require|want)|for) (?:any )?(?:additional|more|further) (?:information|details)\b[^.!?;]*?\b(?:see|visit|refer|consult|click|go to)\b'
+IF_WE_NEED = r'\bif (?:[^,.!?;]{0,60}?\bor )?(?:we|they|our team) (?:need|require)s?\b[^,.!?;]*|\bif (?:any )?(?:additional|more|further|other) (?:information|details|identifiers) (?:is|are) (?:needed|required|necessary)\b[^,.!?;]*|\bif you have (?:any )?(?:additional|more|further|other) (?:information|details|context)\b[^.!?;]{0,300}?\b(?:feel free|you (?:may|can)|(?:are|be) welcome)\b[^.!?;]*|\b(?:if you (?:need|require|want)|for) (?:any )?(?:additional|more|further) (?:information|details)\b[^.!?;]{0,300}?\b(?:see|visit|refer|consult|click|go to|please (?:review|view|read))\b'
+# ("Please review our policy" points to a page; "please provide your address so we can review your request" does not.)
+# ... and the same pointer the other way round: "please see our privacy policy for more information". Only where it ends
+# the sentence: "please see the attached form for further details and reply with your date of birth" still asks.
+IF_WE_NEED += (r'|\b(?:see|visit|refer to|consult|review|view|read) (?:our|the)\b[^.!?;]{0,80}?\bfor (?:any )?(?:additional|more|further) '
+               r'(?:information|details)\b(?: (?:about|on|regarding|concerning)\b[^,.!?;:]*)?(?= *(?:[.!?;]|$))')
 # "We have processed your request and were unable to find any data" is not a deletion: nothing was held.
 NOTHING_FOUND = r'\b(?:processed|completed?)\b(?:(?!delet|remov|eras|suppress)[^!?]){0,80}?\b(?:(?:unable to|did not|could not|cannot) (?:find|locate)|found no)\b'
 # "It has not been processed yet" and "we need an additional 45 days" are not refusals: a sentence that says the
@@ -157,6 +165,11 @@ def share(state):  # what you taught it, with nothing about you in it; post it a
     return [kind + ': ' + phrase for kind, phrase in state.get('learned', [])]
 
 
+# What is read of one reply from a mailbox or a paste. A broker's answer is a page or two; a rule that looks ahead through
+# a sentence costs more the longer the reply, so one made very long on purpose could hold a run, and every run behind it.
+READ_LIMIT = 100000
+
+
 def classify(text, learned=()):
     flat = re.sub(NOT_ASKED, ' ', re.sub(NOT_NEEDED, ' ', ' '.join(str(text).lower().split())))
     said = {}
@@ -174,6 +187,25 @@ def classify(text, learned=()):
         if words_for(kind) is not None and re.search(pattern, words_for(kind)):
             return 'received' if kind == 'refused' and re.match(AUTOMATIC, flat) else kind  # an automatic reply refuses nothing
     return 'unclear'
+
+
+# The broker's own number for the request (issue 115): "Ticket #48213", "Case Number: 00123456", "your request ID is
+# DSR-10447", "Your request (12345) has been received", "[#REQ-237981]". Quoting it in a follow-up or a complaint shows the request entered their system. A
+# number has a digit and at least four characters; ours (req-...) and dates are not theirs. Not "confirmation" or
+# "code": those are what a broker sends to verify you, not a number for the request.
+THEIR_LABEL = r'\b(?:ticket|case|request|reference|ref|incident|inquiry|enquiry|submission|dsar|dsr)(?:\s*(?:number|no\.?|num|id))?(?:\s+is)?\s*[:#]?\s*\(?#?\s*([A-Za-z0-9][\w-]{3,40})'
+THEIR_STAMP = r'#([A-Za-z]{2,8}-\d{3,})\b|\b((?:DSAR|DSR|REQ|CASE|TKT|INC)-\d{4,})\b'
+
+
+def their_ref(text, ours=''):
+    """The first number a broker's reply gives its request, in its own spelling; '' if none. `ours` is the reply as the
+    rules read it, with every sentence of our own letters taken out: a number only in what we wrote is not theirs."""
+    for match in re.finditer(THEIR_LABEL + '|' + THEIR_STAMP, str(text), re.I):
+        number = next(part for part in match.groups() if part).rstrip('-_')
+        if (re.search(r'\d', number) and len(number) >= 4 and not re.fullmatch(r'req-[0-9a-f]{8}', number, re.I)
+                and not re.fullmatch(r'\d{1,4}[-_]\d{1,2}[-_]\d{1,4}', number) and (not ours or number.lower() in ours)):
+            return number
+    return ''
 
 
 def find_ref(state, text):
@@ -213,7 +245,8 @@ def about(state, ref):
     request = state['requests'][ref]
     company = (state['brokers'].get(request['broker']) or {}).get('name', request['broker'])
     went = 'sent ' + clock.day(request['sent_at']) if request.get('sent_at') else ''
-    return '  '.join(part for part in (ref, company, went, tracker.STATE_WORDS.get(request['state'], request['state'])) if part)
+    theirs = 'their number ' + request['their_ref'] if request.get('their_ref') else ''
+    return '  '.join(part for part in (ref, company, went, tracker.STATE_WORDS.get(request['state'], request['state']), theirs) if part)
 
 
 # Replies quote the letter they answer, and our letters name the very outcomes the rules look for: "the specific reason
@@ -222,7 +255,7 @@ def about(state, ref):
 # as a second refusal. So every sentence the tool writes on a request is taken out of the reply before it is read.
 def our_letters(state, request):
     """Everything this tool writes on a request, in its current words, the way a broker would quote it back."""
-    profile, broker, law, ref = state['profile'], state['brokers'][request['broker']], request['law'], request['ref']
+    profile, broker, law, ref = person.for_broker(state['profile'], state['brokers'][request['broker']]), state['brokers'][request['broker']], request['law'], request['ref']
     letters = [request['subject'], request['body'], templates.form_text(profile, law, ref), templates.ID_WALL]
     letters += [templates.first_letter(profile, broker, law, ref, everything)[1] for everything in (None, True, False)]
     if request.get('sent_at'):
@@ -261,6 +294,7 @@ def read_reply(state, ref, text):
     request = state['requests'].get(ref)
     if not request:
         raise errors.Oops('No request with reference ' + ref + '.')
+    text = str(text)[:READ_LIMIT]  # the reference was looked for in all of it; the rules read the first pages
     # Issue 113: a reference given by hand, for a reply that names only another broker's requests, is a mix-up of files
     # that would close the wrong request. One of the same broker's other requests is its own business.
     company = lambda key: (state['brokers'].get(state['requests'][key]['broker']) or {}).get('name', state['requests'][key]['broker'])
@@ -275,13 +309,19 @@ def read_reply(state, ref, text):
         # recorded as sent (an earlier sent_at is kept; the deadline counts from today) and read like any other reply.
         tracker.mark_sent(state, [ref])
         noted = ' (It was still down as not sent. Their reply says it reached them, so it is recorded as sent now.)'
-    broker, kind = state['brokers'][request['broker']], classify(without_our_words(text, our_letters(state, request)), state.get('learned', ()))
+    theirs = without_our_words(text, our_letters(state, request))
+    broker, kind = state['brokers'][request['broker']], classify(theirs, state.get('learned', ()))
     result = {'ref': ref, 'broker': broker['name'], 'kind': kind, 'meaning': MEANING[kind] + noted, 'answer': None}
     records.log(request, 'Reply: ' + kind + '.')
+    number = their_ref(text, theirs)
+    if number and number != request.get('their_ref'):  # the first one stays theirs; a later one is kept in the log
+        records.log(request, 'Their reference: ' + number + '.')
+        request.setdefault('their_ref', number)
+        result['their_ref'] = request['their_ref']
     if kind == 'unclear':
         result['meaning'] += ' Then teach me, so I read the next one myself: teach KIND "a few words from it". KIND is one of: ' + ', '.join(k for k in MEANING if k != 'unclear') + '.'
     broker_domain = addresses.email_domain(broker.get('email'))
-    named = [a for a in re.findall(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', str(text).lower()) if kind == 'moved' and a != broker.get('email', '').lower() and broker_domain and addresses.plain_domain(a) == broker_domain]
+    named = [a for a in re.findall(r'(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+', str(text).lower()) if kind == 'moved' and a != broker.get('email', '').lower() and broker_domain and addresses.plain_domain(a) == broker_domain]
     # "Contact the right team: sales@..., billing@..., privacy@..." names many; the privacy one is ours, not the first.
     moved = next((a for a in named if re.match(PRIVACY_INBOX, a)), named[0] if named else '')
     # Their newer word makes what waits to go to them out of date (issues 49 and 50): a new excuse gets its own answer, and
@@ -301,7 +341,7 @@ def read_reply(state, ref, text):
     elif kind in ('use_form', 'bounced') and addresses.form_url(broker):
         # You are right here, so filling their form beats arguing about it by email: the form they named, not just their home page.
         request.update(state='form', via='form', body=templates.form_text(profile, request['law'], ref))
-        link = formcheck.form_link(text, broker, profile, ref) if kind == 'use_form' else ''
+        link = formcheck.form_link(text, broker, person.for_broker(profile, broker), ref) if kind == 'use_form' else ''  # a link carrying your per-broker address is yours alone too
         if link:
             request['form_url'] = link
         result['form'] = formcheck.request_form(state, request)

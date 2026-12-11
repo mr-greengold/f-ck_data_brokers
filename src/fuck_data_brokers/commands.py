@@ -51,8 +51,9 @@ def do_setup(state):
     print('Enter to continue | Ctrl+Q to quit')
     print('Location details are optional. Leave them blank if they do not apply, or type - to clear a saved value.')
     fields = [('name', 'Your full legal name'), ('email', 'Your email address (brokers reply here)'),
-              ('email2', 'Another email brokers may have (optional; - to clear)'),
+              ('email2', 'Other emails brokers may have, separated by commas (optional; - to clear)'),
               ('reply_only', 'Is your first address new, made only for these requests? Then letters give brokers only the other one (y/n)'),
+              ('alias_domain', 'Your own catch-all domain, to give each broker its own address (optional; - to clear)'),
               ('country', 'Country or territory (optional)'), ('city', 'Town, city, village or other locality (optional)'),
               ('region', ''), ('place', '')]
     index, back = 0, False
@@ -85,21 +86,23 @@ def do_setup(state):
                 continue
             old[field] = answer.strip().lower() in ('y', 'yes')
         else:
-            old[field] = '' if field in ('city', 'region', 'country', 'email2') and answer == '-' else answer
+            old[field] = '' if field in ('city', 'region', 'country', 'email2', 'alias_domain') and answer == '-' else answer
         index += 1
         if index < len(fields):
             continue
         index = 0
         try:
             person.set_profile(state, old['name'], old['email'], old['city'], old['region'], old['country'], old['place'], '' if old['email2'].strip() == '-' else old['email2'],
-                               old.get('reply_only') is True)
+                               old.get('reply_only') is True, old.get('alias_domain', ''))
             break
         except errors.Oops as problem:
             print('\n' + str(problem) + ' Try again; press Enter to keep an answer.\n')
-    saved = state['profile']
+    saved, known = state['profile'], person.lookup_emails(state['profile'])
     print('Saved. No street address, no birthday, no ID. They get the minimum.'
-          + ('\nLetters give brokers only ' + saved.get('email2', '') + ' to find you by, and are sent from ' + saved['email'] + ', which they are asked not to add to your records.' if saved.get('reply_only')
-             else '\nLetters will list both email addresses so brokers can find either one.' * ('email2' in saved)))
+          + ('\nEach broker is written from an address of its own at ' + saved['alias_domain'] + ', which it is asked not to add to your records. Letters give brokers '
+             + ', '.join(known) + ' to find you by.' if saved.get('alias_domain')
+             else '\nLetters give brokers only ' + ', '.join(known) + ' to find you by, and are sent from ' + saved['email'] + ', which they are asked not to add to your records.' if saved.get('reply_only')
+             else ('\nLetters will list both email addresses so brokers can find either one.' if len(known) == 2 else '\nLetters will list all ' + str(len(known)) + ' email addresses so brokers can find any of them.') * ('email2' in saved)))
     rewritten = tracker.redraft(state)
     if rewritten:
         print(str(len(rewritten)) + ' letter' + 's' * (len(rewritten) != 1) + ' not sent yet now carry these details.')
@@ -206,6 +209,8 @@ def do_send(state, limit=20):
     password = None if os.environ.get('FDB_SMTP_PASS') or not outbound.smtp_host(state['profile']) else prompts.read_prompt('App password for ' + state['profile']['email'] + ' (not saved): ', secret=True)
     done = tracker.send_all(state, limit, password)
     print(('Sent: ' + ', '.join(done) + '\nThe clock is running. They hate that.') if done else 'Nothing is waiting to be sent.')
+    if tracker.held(state):
+        print('\nNot sent: ' + ', '.join(sorted(set(tracker.held(state).values()))) + '. ' + tracker.HELD + '\n  ' + pages.write_send_page(state))
 
 
 def send_menu(state):
@@ -326,7 +331,9 @@ def do_update(state=None):
     asked = urllib.request.Request(PYPI, headers={'User-Agent': 'fuck_data_brokers/' + VERSION + ' (checks for a newer version)', 'Accept': 'application/json'})
     try:
         with urllib.request.urlopen(asked, timeout=15) as answer:  # nosec B310
-            latest = str(json.load(answer)['info']['version'])
+            latest = str(json.loads(answer.read(32 * 1024 * 1024))['info']['version'])
+            if not re.fullmatch(r'[0-9A-Za-z.+!-]{1,60}', latest):
+                raise ValueError('its answer was not a version number')
     except (OSError, ValueError, KeyError, TypeError) as problem:
         raise errors.Oops('Could not ask PyPI for the newest version (' + str(problem) + '). Nothing was changed.')
     if not newer(VERSION, latest):
@@ -367,9 +374,26 @@ def do_find(state, text):
     found = roster.find_brokers(state, text)
     # Issue 115: each letter's reference under its company, for a reply whose subject line lost it.
     print(''.join('  ' + broker['name'] + '  <' + (broker['email'] or 'no email, form only') + '>  ' + broker['status'] + '\n'
-                  + ''.join('      ' + '  '.join(part for part in (r['ref'], 'sent ' + r['sent'] if r['sent'] else '', tracker.STATE_WORDS.get(r['state'], r['state'])) if part) + '\n' for r in broker['requests'])
+                  + ''.join('      ' + '  '.join(part for part in (r['ref'], 'sent ' + r['sent'] if r['sent'] else '', tracker.STATE_WORDS.get(r['state'], r['state']), 'their number ' + r['theirs'] if r['theirs'] else '') if part) + '\n' for r in broker['requests'])
                   for broker in found['brokers'])
           + str(found['matching']) + ' brokers match.' + (' Showing the first 50.' if found['matching'] > 50 else ''))
+
+
+def do_list(state, text='', page=1, hide=False, theirs=None):
+    """Every request on one line, with the broker's own number for it (issue 115)."""
+    if theirs:
+        request = tracker.set_their_ref(state, theirs[0], theirs[1])
+        return print('Noted: ' + request['ref'] + ' is ' + request['their_ref'] + ' to them.')
+    shown = tracker.listing(state, text, page, hide)
+    if not shown['rows']:
+        return print('No requests' + (' to a company whose name contains "' + text + '"' if text else ' yet. Run "letters" to write the first ones') + '.')
+    head = {'ref': 'reference', 'sent': 'sent', 'state': 'where it stands', 'theirs': 'their number', 'company': 'company'}
+    rows = [head] + [dict(row, sent=row['sent'] or 'not sent') for row in shown['rows']]
+    width = {key: max(len(row[key]) for row in rows) for key in ('ref', 'sent', 'state', 'theirs')}
+    print(''.join('  ' + '  '.join(row[key].ljust(width[key]) for key in width) + '  ' + row['company'] + '\n' for row in rows)
+          + str(shown['requests']) + (' request.' if shown['requests'] == 1 else ' requests.') + (' Page ' + str(shown['page']) + ' of ' + str(shown['pages']) + '.' if shown['pages'] > 1 else '')
+          + (' Next: list --page ' + str(shown['page'] + 1) + '.' if shown['page'] < shown['pages'] else '')
+          + ('' if hide else ' Their number shows once a reply gives one; "list --theirs REF NUMBER" notes one by hand.'))
 
 
 def do_skip(state, text, undo):

@@ -20,9 +20,10 @@ def prepare(state, limit=20, match='', forms=False, everything=False):
         if key in asked or key in skipped or broker.get('same_as') or want not in broker['name'].lower() or key.startswith('app-') and not want or profile['place'] not in broker.get('only', laws.PLACES) or not business_ok(state, broker, want) or (broker.get('email') or not addresses.form_url(broker) if forms else not broker.get('email')):
             continue
         ref = records.new_ref()
-        subject, body = write_letter(profile, broker, key, law, ref, forms, everything)
+        mine = person.for_broker(profile, broker)
+        subject, body = write_letter(mine, broker, key, law, ref, forms, everything)
         request = {'ref': ref, 'broker': key, 'law': law, 'state': 'draft', 'subject': subject, 'body': body, 'sent_at': 0, 'due_at': 0, 'answers': []}
-        request.update({'via': 'form'} if forms else {'draft': outbound.write_draft(profile, broker['email'], subject, body, ref, 'request')})
+        request.update({'via': 'form'} if forms else {'draft': outbound.write_draft(mine, broker['email'], subject, body, ref, 'request')})
         records.log(request, 'Form sheet written.' if forms else 'Letter written.')
         state['requests'][ref] = request
         made.append(request)
@@ -62,12 +63,13 @@ def redraft(state):
             if not request['sent_at']:  # never reached them: thrown away, as forget() does. One that went out keeps its record.
                 del state['requests'][ref]
             continue
-        subject, body = write_letter(profile, broker, request['broker'], law, ref, forms, templates.APP_ALL in request['body'])
+        mine = person.for_broker(profile, broker)
+        subject, body = write_letter(mine, broker, request['broker'], law, ref, forms, templates.APP_ALL in request['body'])
         if not forms and templates.ID_WALL in request['body']:  # it goes by email because their form demanded ID, and still says so
             body = templates.with_id_wall(body, ref)
         if (subject, body, law) == (request['subject'], request['body'], request['law']):
             continue
-        request.update(law=law, subject=subject, body=body, **({} if forms else {'draft': outbound.write_draft(profile, broker['email'], subject, body, ref, 'request')}))
+        request.update(law=law, subject=subject, body=body, **({} if forms else {'draft': outbound.write_draft(mine, broker['email'], subject, body, ref, 'request')}))
         records.log(request, 'Written again with your new details.')
         done.append(ref)
     return done
@@ -100,13 +102,23 @@ def mark_sent(state, refs):
     return done
 
 
+HELD = ('An assistant added these companies, so nobody has checked their addresses, and the tool does not send to them on its own. '
+        'Their letters are on your send page: look at each address and send it yourself, or run "add" with the same name and address to say you have seen it.')
+
+
+def held(state):
+    """Mail waiting for a company an assistant added and the person has not seen: {reference: company}."""
+    return {item['ref']: item['broker'] for item in records.unsent(state) if state['brokers'][state['requests'][item['ref']]['broker']].get('unseen')}
+
+
 def send_all(state, limit=20, password=None):
     """Send what is waiting: follow-ups first, then first letters, up to the limit. Each one is recorded the moment
     the mail server accepts it and the record is saved, so stopping half way never sends anything twice.
     An address the server refuses is a bounce, as if they had written back, and never holds up the rest."""
     profile = person.need_profile(state)
-    items, done = records.unsent(state), []
+    items, done = [i for i in records.unsent(state) if i['ref'] not in held(state)], []
     items = [i for i in items if i['label'] != 'request'] + [i for i in items if i['label'] == 'request'][:limit]
+    items = [dict(i, sender=person.for_broker(profile, state['brokers'][state['requests'][i['ref']]['broker']])['email']) for i in items]
 
     def accepted(item, bounced=False):
         request = state['requests'][item['ref']]
@@ -148,6 +160,7 @@ def form_demands_id(state, ref):
     if not (records.form_waiting(request) or request.get('via') == 'form'):
         raise errors.Oops('That request is not waiting on a form.')
     broker = state['brokers'][request['broker']]
+    profile = person.for_broker(profile, broker)
     records.log(request, 'Their form demands an identity document.')
     if request['sent_at'] and broker.get('email'):
         # They already have the request by email and sent you to the form: answer the demand as any ID demand.
@@ -249,6 +262,36 @@ def status(state):
             'overdue': sum(1 for r in state['requests'].values() if r['state'] in ('sent', 'acknowledged', 'answered') and r['due_at'] and r['due_at'] < clock.now()),
             'work_contact_sellers': 'written to' if state.get('business') else 'not written to (run "business on" to change it)',
             'note':'A sent letter is not a deletion. "Done" means the broker said so.'}
+
+
+def listing(state, text='', page=1, hide=False, size=50):
+    """Every request on one line (issue 115): our reference, when it went, where it stands, the broker's own number for
+    it once a reply gave one, and the company. By company, then by when the letter went. `hide` leaves the companies and
+    their numbers out, for a list to share: the companies a person wrote to say a lot about that person."""
+    want = str(text or '').strip().lower()
+    company = lambda r: (state['brokers'].get(r['broker']) or {}).get('name', r['broker'])
+    every = sorted(state['requests'].values(), key=lambda r: (company(r).lower(), r.get('sent_at') or 0, r['ref']))
+    numbered = {key: n for n, key in enumerate(dict.fromkeys(r['broker'] for r in every), 1)}
+    chosen = [r for r in every if want in company(r).lower()]
+    pages = max(1, -(-len(chosen) // size))
+    page = min(max(1, int(page or 1)), pages)
+    rows = [{'ref': r['ref'], 'sent': clock.day(r['sent_at']) if r.get('sent_at') else '', 'state': STATE_WORDS.get(r['state'], r['state']),
+             'theirs': ('on record' if r.get('their_ref') else '') if hide else r.get('their_ref', ''),
+             'company': 'company ' + str(numbered[r['broker']]) if hide else company(r)} for r in chosen[(page - 1) * size:page * size]]
+    return {'requests': len(chosen), 'page': page, 'pages': pages, 'rows': rows}
+
+
+def set_their_ref(state, ref, number):
+    """The broker's own number for a request, given by hand: from a reply read somewhere else, or one the reader missed."""
+    request = state['requests'].get(str(ref).strip())
+    if not request:
+        raise errors.Oops('No request with reference ' + str(ref) + '. "list" shows them all.')
+    number = ' '.join(str(number).split())
+    if not number or len(number) > 60:
+        raise errors.Oops('Give their number as they wrote it, up to 60 characters.')
+    request['their_ref'] = number
+    records.log(request, 'Their reference, given by hand: ' + number + '.')
+    return request
 
 
 def record_sent(state, refs):

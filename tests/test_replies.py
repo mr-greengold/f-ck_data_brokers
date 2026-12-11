@@ -211,6 +211,39 @@ class ReplyTests(FdbCase):
         }.items():
             self.assertEqual(replies.classify(text), kind, text)
 
+    def test_for_more_information_see_our_policy_is_a_pointer_not_a_demand(self):
+        # Brokers' own wording, trimmed, names taken out. Each was read as "wants more details" for a pointer to a
+        # policy page, and the broker got an answer and then a final notice about details it never asked for.
+        for text, kind in {
+            'In order to process your privacy request, please fill out the appropriate form at the link below. We do not accept '
+            'privacy requests via email. Please see our Privacy Policy for more information.': 'use_form',
+            'Next Steps: 1. Complete the Data Subject Rights Request Form here. Please see the Common Room privacy statement for more information.': 'use_form',
+            'Please submit your privacy request through our online Privacy Web Form. For more information about our privacy practices, '
+            'please review our privacy policy.': 'use_form',
+            'To opt out, please visit our opt-out page. For further information about the data we process and your rights, please view our privacy policy.': 'use_form',
+            'This message confirms that we received your email. We check that the address you wrote from matches the address your '
+            'request is about. If the addresses do not match or we need more information, we will reply to you.': 'received',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+        # A demand is still a demand.
+        for text in ('We need more information to locate you. Please see our policy for the details we accept.',
+                     'For further details on your request we will need your date of birth and postal address.',
+                     'If you want us to delete it we need additional information to locate you.'):
+            self.assertEqual(replies.classify(text), 'wants_details', text)
+
+    def test_a_pointer_to_a_page_stops_where_a_demand_or_a_receipt_starts(self):
+        # A receipt that names a form or a portal is still a receipt, and a demand that also points to a page still asks.
+        for text, kind in {
+            'We have received your request and will complete the removal from our portal within 45 days.': 'received',
+            'Your request is being processed. We aim to complete the review of your request form shortly.': 'received',
+            'Please see the attached form for further details and reply with your date of birth and postal address.': 'wants_details',
+            'For further information to locate you, please provide your postal address so we can review your request.': 'wants_details',
+            'We need to review your request for additional information about your identity: please send your date of birth.': 'wants_details',
+            'To process your request, we need your date of birth and address. Please see our privacy policy for more information.': 'wants_details',
+            'Thank you for your request. If we need your date of birth, we will ask.': 'received',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
     def test_a_list_of_team_addresses_sends_the_letter_to_the_privacy_one(self):
         team = ('Thanks for reaching out! This inbox ( hello@{d} ) is not monitored. Please contact the right team below so we can help: '
                 'sales@{d} - Plans and pricing. billing@{d} - Invoices. support@{d} - Technical issues. {inbox}@{d} - Privacy questions, '
@@ -409,6 +442,32 @@ class ReplyTests(FdbCase):
             self.assertEqual((found['kind'], broker['email'], request['state']), ('moved', address, 'sent'), fake)
         found = replies.read_reply(self.state, request['ref'], 'This mailbox is no longer monitored. Please send your request to DPO@' + domain.upper() + ' instead.')
         self.assertEqual((broker['email'], request['state']), ('dpo@' + domain, 'draft'), 'their own domain is still believed')
+
+    def test_the_brokers_own_number_for_a_request_is_kept_beside_ours(self):
+        # Issue 115: brokers stamp their own number on a reply. It is kept on the request, so a follow-up or a complaint
+        # can quote it. The first one stays; a later one goes in the log.
+        for text, number in {
+            'Ticket #48213: we received your request and will respond within 45 days.': '48213',
+            'Thank you. Your request ID is DSR-10447.': 'DSR-10447',
+            'Your request (12345) has been received and is being reviewed.': '12345',
+            '[#REQ-237981] Re: Your privacy request': 'REQ-237981',
+            'Case Number: 00123456. We will be in touch.': '00123456',
+        }.items():
+            self.assertEqual(replies.their_ref(text), number, text)
+        # Not theirs: our own reference, a date, a code to verify you, a phone line, a request with no number, and a
+        # number that is only in what we wrote.
+        for text in ('Re: Deletion request req-1a2b3c4d', 'Reference: 2026-12-09', 'Please enter confirmation code 123456.',
+                     'For your case, call 1-800-PRIVACY.', 'Your request has been received.'):
+            self.assertEqual(replies.their_ref(text), '', text)
+        self.assertEqual(replies.their_ref('Ticket 55555', 'thank you for writing'), '')
+        request = self.sent_request('california')
+        ref = request['ref']
+        first = replies.read_reply(self.state, ref, 'Re: ' + request['subject'] + '\n\nTicket #48213: we received your request.')
+        self.assertEqual((first['their_ref'], request['their_ref']), ('48213', '48213'))
+        replies.read_reply(self.state, ref, 'Re: ' + request['subject'] + '\n\nCase 99887 was opened for your request.')
+        self.assertEqual(request['their_ref'], '48213')
+        self.assertTrue(any(line.endswith('Their reference: 99887.') for line in request['log']))
+        self.assertIn('their number 48213', replies.about(self.state, ref))
 
     def test_a_reply_that_lost_its_reference_offers_the_requests_it_may_answer(self):
         # Issue 115: brokers rewrite subject lines, and the reference goes with them. What stays is the broker.
