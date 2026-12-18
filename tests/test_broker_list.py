@@ -384,9 +384,11 @@ class BrokerListTests(FdbCase):
             self.assertIn(raw[key]['same_as'], brokers)
         for key in ('ca-1350', 'tx-20250120', 'ca-1234', 'or-data-00313', 'tx-20250174'):
             self.assertNotIn(key, brokers)
-        for key in ('ca-1123', 'ca-1173', 'ca-1319', 'ca-1421', 'ca-1746', 'tx-20240025'):  # tx-20240025: AmeriList, issue 173
+        for key in ('ca-1123', 'ca-1173', 'ca-1319', 'ca-1421', 'ca-1450', 'ca-1746', 'tx-20240025'):  # tx-20240025: AmeriList, issue 173; ca-1450: Milestone, issue 213
             self.assertEqual(brokers[key]['email'], registry.corrections()['found'][key]['email'])
             self.assertNotEqual(brokers[key]['email'], raw[key]['email'])
+        self.assertTrue(brokers['ca-1450']['email'].startswith('privacy@'))
+        self.assertEqual(brokers['ca-1450']['rights_url'], 'https://www.milestonemarketingsolutions.com/privacy-policy')
         self.assertEqual(brokers['ca-1123']['request_subject'], 'Forget me')
         self.assertEqual(brokers['ca-1319']['rights_url'], 'https://www.outbrain.com/privacy/')
         self.assertNotEqual(brokers['ca-1319']['email'], brokers['ca-1318']['email'], 'legacy Outbrain uses a different privacy route from Teads ads')
@@ -787,6 +789,20 @@ class BrokerListTests(FdbCase):
                 self.assertTrue(fix.get('email') or addresses.web_address(fix.get('rights_url')), key + ' gives an address or a page')
             for key, fix in shipped.get('same', {}).items():
                 self.assertIn(fix['as'], bundled, key)
+
+    def test_33across_keeps_one_listing_and_its_mailbox_with_the_deletion_form(self):
+        registry.MORE_LIST = self.more
+        raw = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        entries = {key: dict(raw[key]) for key in ('ca-1162', 'or-data-00261', 'tx-20250169')}
+        ready = registry.usable(entries)
+        self.assertEqual(list(ready), ['ca-1162'])
+        self.assertEqual(ready['ca-1162']['email'], entries['ca-1162']['email'])
+        self.assertEqual(ready['ca-1162']['rights_url'], 'https://udp.33across.com/udp_opt_out/submit_request?type=delete')
+        # A page correction grants no authority to replace a mailbox or to redirect a reassigned registry id.
+        other = dict(entries['ca-1162'], email='updated@example.com')
+        self.assertEqual(registry.usable({'ca-1162': other})['ca-1162']['email'], other['email'])
+        for changed in (dict(other, name='Unrelated company'), dict(other, website='other.example', rights_url='', email='privacy@other.example')):
+            self.assertEqual(registry.usable({'ca-1162': changed})['ca-1162']['rights_url'], changed['rights_url'])
 
     def test_current_privacy_instructions_can_replace_a_registry_contact(self):
         brokers = {

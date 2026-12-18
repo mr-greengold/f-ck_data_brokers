@@ -355,6 +355,42 @@ class ReplyTests(FdbCase):
                      'Please provide additional information.', 'Please send further details.'):
             self.assertEqual(replies.classify(text), 'wants_details', text)
 
+    def test_form_redirects_in_the_passive_are_read(self):
+        # The examples reported in #199 and contributed in #224 can follow a receipt.
+        redirects = ('Catalist only accepts requests submitted via our Privacy Request Form .',
+                     'This email address is not one of our designated methods for privacy requests.',
+                     'Requests for deletion must be submitted separately through our portal.',
+                     'The fastest way to have your request processed is through our self-service portal.',
+                     'Privacy requests must originate via the self-service options on our website.')
+        for text in redirects:
+            self.assertEqual(replies.classify(text), 'use_form', text)
+            self.assertEqual(replies.classify('Thank you for contacting us. ' + text), 'use_form', text)
+        for text in ('Your request must be submitted through our portal.',
+                     'This must be submitted via our form.'):
+            self.assertEqual(replies.classify(text), 'use_form', text)
+        # A portal that is only mentioned, or a request already submitted, is not a redirect.
+        for text in ('The portal is available at https://example.com.',
+                     'You can also reach us through the portal.',
+                     'Requests submitted through our portal are processed within 30 days.',
+                     'Your request has been submitted through our portal.'):
+            self.assertNotEqual(replies.classify(text), 'use_form', text)
+        for text in redirects:
+            self.assertEqual(replies.classify(text + ' We also need a copy of your government-issued ID.'), 'wants_id', text)
+            self.assertEqual(replies.classify(text + ' Click the verification link we sent.'), 'click_link', text)
+
+    def test_unrelated_or_optional_portals_leave_a_receipt_alone(self):
+        for note in ('We also accept requests submitted via our website.',
+                     'We do not accept requests submitted through our portal.',
+                     'This email address is not one of our designated methods for complaints about billing.',
+                     'The fastest way to track its status is through our self-service portal.',
+                     'The best way to contact support is through our help page.',
+                     'The preferred way to reset passwords is through our admin portal.',
+                     'The fastest way to see our response is via our website’s support page.',
+                     'We process requests submitted via the online portal within 30 days.',
+                     'If you need help, other requests must be submitted through our website.',
+                     'For future requests, privacy requests must be submitted through our portal.'):
+            self.assertEqual(replies.classify('We have received your request. ' + note), 'received', note)
+
     def test_a_pointer_to_a_page_stops_where_a_demand_or_a_receipt_starts(self):
         # A receipt that names a form or a portal is still a receipt, and a demand that also points to a page still asks.
         for text, kind in {
@@ -589,6 +625,33 @@ class ReplyTests(FdbCase):
             self.assertNotEqual(replies.classify(text), 'no_record', text)
         self.assertEqual(replies.classify('Your email address cannot be found in our database. Your request remains open.'), 'received')
         self.assertEqual(replies.classify('We are checking other records. Please provide additional information.'), 'wants_details')
+
+    def test_an_offer_to_check_what_you_send_is_not_a_search_going_on(self):
+        # The first two are from real replies: the check waits for a phone number or an advertising ID the person may never send.
+        for text in ('On the basis of the details in your request, we hold no record that can be linked to you. If you received a promotional SMS on an '
+                     'Italian mobile number, reply to this email with that number and the date. We will check which campaign it belongs to.',
+                     'We have no record that we can associate with the information you provided, so there is nothing for us to delete. If you would like us '
+                     'to check whether we hold data linked to your phone, please reply with your device\'s advertising identifier. We will check our systems.',
+                     'We do not hold any of your data. If you think we do, send us the link to the listing. We\'ll then review it.'):
+            self.assertEqual(replies.classify(text), 'no_record', text)
+        # A check that waits for nothing from you, that comes after a sentence asking for nothing to check, or that is not the
+        # next sentence, is a search going on. An offer does not hide a hedge or another search said elsewhere in the reply.
+        for text in ('The information mentioned in your message cannot be found in our database. We will check our archives.',
+                     'We hold no records about you. If you wish, send us the link, but your request remains open. We will check it.',
+                     'We hold no records about you. If you wish, send us the link while we are still searching our records. We will check it.',
+                     'We hold no records about you. If you wish, send us the link. We will review the remaining systems.',
+                     'We hold no records about you. If you wish, send us the link. We will then check our archives.',
+                     'We hold no records about you. Please provide your advertising identifier. We will check our systems.',
+                     'The information you provided cannot be found in our database. If you have questions, reply to this email. We will review the remaining systems.',
+                     'We do not hold any of your data. If you sent this request before, thank you. We will check our backups.',
+                     'We do not hold any of your data. If you want, send us your phone number. Thank you. We will check our call records.',
+                     'We do not hold any of your data. We are still searching other systems. If you send your phone number, we will check it too.',
+                     'We do not hold any of your data. If you send your phone number, we cannot confirm whether it is listed. We will check it.',
+                     'The information you provided cannot be found in our database. If anything is unclear, please reply using the link below. We will review the remaining systems.',
+                     'The information you provided cannot be found in our database. If you need anything, reply to this email for more information. We will review the remaining systems.'):
+            self.assertNotEqual(replies.classify(text), 'no_record', text)
+        # A demand for details still reads as one, offer or not.
+        self.assertEqual(replies.classify('The information you provided cannot be found in our database. Please send us your phone number. We will check it.'), 'wants_details')
 
     def test_have_not_found_says_nothing_is_held_unless_the_search_goes_on(self):
         # Issue 137: "have not found" is read as "did not find" was, but only when what was looked for follows the verb
