@@ -13,18 +13,18 @@ def where(profile):
     return ', '.join(profile[key] for key in ('city', 'region', 'country') if profile.get(key))
 
 
-BROKER_ASK = 'I am not pointing to one listing. Please locate only records matching me and the details below; do not affect people who share my name. Delete matching personal information, opt me out of its sale or sharing, and keep only the minimum suppression record needed to prevent re-listing. If you hold no matching record, please confirm that.'
+BROKER_ASK = 'This request covers all records you hold about me, not just a single listing. Please locate only records matching me and the details below; do not affect people who share my name. Delete matching personal information, opt me out of its sale or sharing, and keep only the minimum suppression record needed to prevent re-listing. If you hold no matching record, please confirm that.'
 # A platform is not a broker: you probably hold an account there. By default the letter leaves the account alone.
 APP_KEEP = 'I am limiting this request. I hold or may hold an account with you, and I am not asking you to close it or to delete what I keep in it. Please apply the request above to the personal information you hold about me outside that account, such as information obtained from other companies, from other websites and apps, or from other people, and to any sale, sharing or use of my personal information for targeted advertising. If you hold nothing of that kind, please confirm that.'
 APP_ALL = 'This request covers everything: any account registered to the email address below, everything in it, and any other personal information you hold about me. I understand that this closes the account and cannot be undone. If you need me to confirm it from inside the account, tell me how.'
 
 
 def first_letter(profile, broker, law, ref, everything=None):
-    subject = laws.LAW_NAME[law] + ' from ' + profile['name'] + ' [' + ref + ']'
+    subject = (broker.get('request_subject') or laws.LAW_NAME[law] + ' from ' + profile['name']) + ' [' + ref + ']'
     body = '\n\n'.join([
         'To the privacy contact at ' + broker['name'] + ',',
         'I am ' + profile['name'] + '. This is my own request about my own personal information.',
-        laws.LAW_TEXT[law],
+        laws.request_text(law),
         BROKER_ASK if everything is None else APP_ALL if everything else APP_KEEP,
         'Details, provided only so that you can locate my records:\n' + '\n'.join(details(profile)),
         *filter(None, [person.reply_only_note(profile)]),
@@ -45,6 +45,8 @@ def reminder_letter(profile, broker, law, request):
 
 
 ANSWERS = {
+    'form_broken': 'I could not complete your form or open the verification link. Please send a working link or tell me how to complete this request by email. Please keep the original request open.',
+    'form_details': 'You have asked for additional personal information that I do not wish to provide. Please use the details in my original request and the information you already hold. If you need another way to verify the request, please offer one by email and explain what is necessary.',
     'use_form': 'You have directed this request to your web form or portal. I made it in writing to this address, which you publish for privacy matters. Please act on it using the details in my original request and the information you hold. If you will not accept a request by email, reply stating the legal requirement you rely on.',
     'wants_id': 'You have asked for an identity document. I do not agree to send one. Please verify this request from the details already provided and the information you hold. At the least, act on it as a request to stop publishing, selling and sharing the personal information that matches those details; that part discloses nothing to the requester. If you will not act without a document, reply stating the specific legal requirement you rely on.',
     'wants_details': 'You have asked for more details. The details in my original request are the ones I am providing. Please act on them, or reply stating which single further detail is strictly necessary and why.',
@@ -58,6 +60,19 @@ def answer_letter(profile, broker, law, request, kind):
     if law == 'ccpa' and kind in ('wants_id', 'refused'):
         parts += ['', CCPA_OPT_OUT]
     return 'Re: ' + request['subject'], '\n'.join(parts + ['', profile['name']])
+
+
+def partial_letter(profile, broker, request, kind, missing):
+    """A follow-up to a confirmation that named only some of the addresses: it names only the ones left out."""
+    said = {'done': 'confirmed that it was carried out', 'no_record': 'said you hold no record'}[kind]
+    those = ' and '.join(missing) if len(missing) < 3 else ', '.join(missing[:-1]) + ' and ' + missing[-1]
+    return 'Re: ' + request['subject'], '\n'.join([
+        'To the privacy contact at ' + broker['name'] + ',', '',
+        'This concerns my privacy request ' + request['ref'] + ' of ' + clock.day(request['sent_at']) + '.', '',
+        'You ' + said + ' for some of the email addresses I gave you, but not for ' + ('this one' if len(missing) == 1 else 'these') + ': ' + those + '. '
+        'My request covers every address in it. Please apply it to ' + ('that address' if len(missing) == 1 else 'those addresses') + ' too and confirm, '
+        'or confirm that you hold no record under ' + ('it' if len(missing) == 1 else 'them') + '.', '',
+        profile['name']])
 
 
 def final_notice(profile, broker, law, request):
@@ -75,8 +90,16 @@ def final_notice(profile, broker, law, request):
     ])
 
 
-def form_text(profile, law, ref):
-    return laws.LAW_TEXT[law] + ' Please locate only records matching me; do not affect people who share my name. Reference ' + ref + '. ' + profile['name']
+def form_text(profile, law, ref, key=''):
+    if key == 'more-serasa':
+        return ('Sign in and use section 2 of the preferences page. Choose “Quero interromper” to stop '
+                'sharing and processing for targeted offers, then confirm. “Quero retomar” restarts it. '
+                'This choice leaves your credit records alone.')
+    if key == 'more-marknadsinformation-analys-mia-ab':
+        return ('Use the section “Registerutdrag och DM-spärr” for marketing suppression. '
+                'The operator asks for Swedish identity details. Review its contact options yourself '
+                'and keep your personal identity number out of this tool.')
+    return laws.request_text(law) + ' Please locate only records matching me; do not affect people who share my name. Reference ' + ref + '. ' + profile['name']
 
 
 ID_WALL = 'Your web form will not accept this request without a government identity document, which I do not agree to provide. This letter is my request, made in writing to the address you publish for privacy matters.'

@@ -1,5 +1,6 @@
 """Reading a broker's web form before you fill it in, from local pages only."""
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -116,6 +117,19 @@ class FormCheckTests(FdbCase):
                      '<form action="/research/opt-out" method="post"><label for="e">Email *</label><input id="e" name="email" required>'
                      '<label for="d">Date of birth *</label><input id="d" name="dob" required></form>'):
             self.assertEqual(formcheck.check_form('https://broker1.example.com/privacy', self.form_broker(), read=lambda url, broker: page)['needs'], ['date of birth'], page)
+
+    def test_a_box_whose_class_says_required_is_required(self):
+        # Canada Pages' removal form: jQuery Validate marks every box with class="required", and checks it in the browser.
+        page = ('''<form action="https://example.com/directory/search.php" class="custom_search"><input placeholder="What do you want to find?" name="txtwhat"></form>'''
+                '''<form action="/remove-info-submit.php" method="post" onSubmit="return validate_form_info(this)">'''
+                '''<label> Full Name: <input name="name" class="form-control required" type="text"></label>'''
+                '''<label> Address: <input name="address" class="form-control required" type="text"></label>'''
+                '''<label> Phone: <input name="phone" class="form-control required number" type="text"></label>'''
+                '''<label> Fax: <input name="fax" class="form-control not-required" type="text"></label>'''
+                '''<label> Email Address: <input name="email" class="form-control required email" type="text"></label></form>''')
+        found = formcheck.check_form('https://broker1.example.com/privacy', self.form_broker(), read=lambda url, broker: page)
+        self.assertEqual({f['label']: f['required'] for f in found['fields']}, {'Full Name:': 'yes', 'Address:': 'yes', 'Phone:': 'yes', 'Fax:': 'no', 'Email Address:': 'yes'})
+        self.assertEqual(found['needs'], ['phone number', 'street address'])
 
     def test_a_page_built_by_scripts_is_called_unknown_not_guessed(self):
         found = formcheck.check_form('https://broker1.example.com/privacy', self.form_broker(), read=lambda url, broker: '<div id="root"></div><script src="app.js"></script>')
@@ -237,3 +251,9 @@ class FormCheckTests(FdbCase):
         with mock.patch.object(formcheck, 'read_page', side_effect=urllib.error.URLError('timed out')):
             with self.assertRaises(errors.Oops):
                 formcheck.form_check(self.state, request['ref'])
+        with mock.patch.object(formcheck, 'read_page', side_effect=http.client.IncompleteRead(b'part')):
+            with self.assertRaises(errors.Oops):
+                formcheck.form_check(self.state, request['ref'])
+        lower = formcheck.html_form_fields('<form><label for="d">Date of birth (required)</label><input id="d" name="dob"></form>')
+        self.assertEqual(lower['fields'][0]['label'], 'Date of birth')
+        self.assertEqual(lower['fields'][0]['required'], 'yes')

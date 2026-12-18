@@ -6,12 +6,62 @@ import textwrap
 from pathlib import Path
 from unittest import mock
 
-from fuck_data_brokers import cli, clock, errors, inbound, laws, records, replies, roster, storage, templates, tracker
+from fuck_data_brokers import cli, clock, errors, inbound, laws, person, records, registry, replies, roster, storage, templates, tracker
 
 from .support import FdbCase
 
 
 class ReplyTests(FdbCase):
+    def test_openpeoplesearch_still_accepts_opt_outs_after_discontinuing_search(self):
+        self.person()
+        registry.MORE_LIST = self.more
+        key = 'more-openpeoplesearch'
+        entry = registry.read_more()[key]
+        self.assertEqual(entry['rights_url'], 'https://openpeoplesearch.com/Consumer')
+        roster.take(self.state, {key: entry})
+        sheet = tracker.prepare_forms(self.state, match='OpenPeopleSearch')[0]
+        reply = 'OPT-OUT SUCCESS!\nYour data has been blocked from future sharing!'
+        result = replies.read_reply(self.state, sheet['ref'], reply)
+        self.assertEqual((result['kind'], sheet['state'], result['answer']), ('suppressed', 'suppressed', None))
+        self.assertFalse(records.form_waiting(sheet))
+        sheet['due_at'] = 1
+        self.assertEqual(tracker.status(self.state)['by_state'], {'opted out, deletion unconfirmed': 1})
+        self.assertEqual(tracker.status(self.state)['overdue'], 0)
+        self.assertFalse(tracker.chase(self.state)['reminders'])
+        later = replies.read_reply(self.state, sheet['ref'], 'Please submit your request through our privacy portal.')
+        self.assertEqual((sheet['state'], later['answer']), ('suppressed', None))
+        replies.read_reply(self.state, sheet['ref'], 'We have deleted your information.')
+        self.assertEqual(sheet['state'], 'done')
+
+    def test_suppression_leaves_a_deletion_letter_open_and_cannot_undo_a_deletion(self):
+        request = self.sent_request()
+        request['due_at'] = 1
+        read = lambda text: replies.read_reply(self.state, request['ref'], text)
+        read('Your data has been blocked from future sharing.')
+        self.assertEqual(request['state'], 'suppressed')
+        self.assertEqual(tracker.status(self.state)['overdue'], 1)
+        self.assertTrue(tracker.chase(self.state)['reminders'])
+        read('We have deleted your data and opted you out.')
+        self.assertEqual(request['state'], 'done')
+        read('Opt-out successful!')
+        self.assertEqual(request['state'], 'done')
+        self.assertFalse(records.unsent(self.state))
+
+    def test_only_an_affirmative_opt_out_is_suppression(self):
+        for text in ('Thank you for your request. Your data has been blocked from future sharing.',
+                     'Re: deletion request\nYour opt-out request has been processed.', 'Your data has been suppressed.', 'Your request is complete. We have opted you out.',
+                     'Your personal information was blocked from future sharing.', 'OPT OUT SUCCESS!'):
+            self.assertEqual(replies.classify(text), 'suppressed', text)
+        for text in ('Your data has not been blocked from future sharing.', 'If your data has been blocked from future sharing, contact us.',
+                     'We are checking whether your record has been opted out.', 'Your data has been blocked from future sharing?',
+                     'Your data has been blocked from future sharing only if you have completed verification.',
+                     'We cannot confirm your record has been opted out.', 'Opt-out success rate is low.',
+                     'You have been opted out of the sale of your information only if you have verified.',
+                     'You have been opted out of the sale of your personal information?',
+                     'Opt-out success! Click the link to confirm.', 'Your opt-out is pending.',
+                     'We will send you a message once your data has been suppressed.', 'Your opt-out was not successful.'):
+            self.assertNotIn(replies.classify(text), ('suppressed', 'done'), text)
+
     def test_replies_are_read_for_what_they_mean(self):
         cases = {
             'Your information has been deleted from our systems.': 'done',
@@ -186,6 +236,54 @@ class ReplyTests(FdbCase):
         }.items():
             self.assertEqual(replies.classify(text), kind, text)
 
+    def test_four_more_ways_of_saying_nothing_is_held(self):
+        # Brokers' own wording, trimmed, names taken out: each was read as "unclear" or "received".
+        for text in (
+            'Our DMP does not contain data attached to this personal identifier. To submit a verified request based on other identifiers please complete the flow at our opt-out page.',
+            "Hi We don't have any data about you",
+            'Hi, we did not identify any personal data connected to the information you provided, so there is nothing to erase and no processing to stop on our side. '
+            'If you have specific reasons to believe that we hold your data, please send us the details and we will check further.',
+            'We searched our records against the identifiers you provided. Based on the information provided, we do not have a record of the consumer identified in your request.',
+        ):
+            self.assertEqual(replies.classify(text), 'no_record', text)
+        # A record of your request, problems they did not find, or a message that held no data says nothing about what
+        # they hold on you. Read as nothing held, each would close a request that is still open.
+        for text in ('We do not have a record of your previous request. Please send it again.',
+                     'We do not have a record of you contacting us before.',
+                     'This form does not contain any data fields for your address.',
+                     'We did not identify any problems with your request, and we will now delete your data within 45 days.',
+                     'We did not identify any issues with the form you submitted; your data will be processed within 30 days.',
+                     'We could not identify you based on the information you provided.',
+                     'The attachment did not contain any personal data about the requester, so we cannot verify you.',
+                     'Our system does not contain any information about the request you mention.',
+                     'We do not have a record of the consumer request you sent; please submit it through our portal.',
+                     'We do not have a record of the individual request you mention.',
+                     "We do not have a record of this person's previous request.",
+                     'We received your request. Our team did not identify any records yet; the search takes up to 30 days.',
+                     'We do not have any information about your request yet; we will respond within 45 days.',
+                     'We do not have any data about you yet because your request is still being processed.'):
+            self.assertNotEqual(replies.classify(text), 'no_record', text)
+
+    def test_a_demand_after_deleted_or_nothing_held_reopens_nothing(self):
+        # A broker confirmed the deletion, then its autoreply said "not sufficient information" again. Read as a fresh
+        # demand, that reopened the request: an answer, then a final notice, then "chase" listed it for a complaint.
+        demand = 'Thank you for the privacy request. We do not have sufficient information to complete your request.'
+        for closing, settled in (('This confirms that we have completed the privacy request. The personal information has been deleted from our systems.', 'done'),
+                                 ('We were unable to locate any records matching the information provided.', 'no_record')):
+            request = self.sent_request('california')
+            ref = request['ref']
+            self.assertEqual(replies.read_reply(self.state, ref, closing)['kind'], settled)
+            for again in (demand, demand, 'Please submit your request through our privacy portal.'):
+                result = replies.read_reply(self.state, ref, again)
+                self.assertIsNone(result['answer'], again)
+                self.assertEqual(request['state'], settled, again)
+            self.assertEqual(request['answers'], [])
+            self.assertNotIn(ref, [item['ref'] for item in self.state['mail']])
+            self.assertTrue(any('changes nothing' in line for line in request['log']))
+        # Before a request is closed, a demand is still answered.
+        request = self.sent_request('california')
+        self.assertIsNotNone(replies.read_reply(self.state, request['ref'], demand)['answer'])
+
     def test_saying_we_did_not_ask_is_not_asking(self):
         # Brokers' own wording, trimmed, names taken out. Each was read as the demand it denies, and got a letter about
         # an ID or details nobody had asked for, then a final notice.
@@ -231,6 +329,32 @@ class ReplyTests(FdbCase):
                      'If you want us to delete it we need additional information to locate you.'):
             self.assertEqual(replies.classify(text), 'wants_details', text)
 
+    def test_a_pointer_to_information_is_not_a_demand_for_details(self):
+        # Issue #199: a bare "additional information" read footers, pointers and denials as a request for more details,
+        # hiding what the reply really said. It counts only when a verb asks for it.
+        plunge = ('Effective immediately, your information has been suppressed from further sale or sharing. We are not '
+                  'requesting any additional information, documentation, or verification from you at this time. '
+                  'No further action is required on your part.')
+        self.assertEqual(replies.classify(plunge), 'suppressed')
+        for text in ('If you have any further questions or require additional information, please do not hesitate to contact our team.',
+                     'If you require additional information, contact our support team.',
+                     'We provide additional information about our policy below.',
+                     'For more information, please send an email to our support team.',
+                     'If you need further details, reply to this message.',
+                     'Visit our privacy policy on our website for more information.',
+                     'For further information regarding our data collection, see our privacy policy.',
+                     'We have received your request. For more information see https://aka.ms/exosmtperr'):
+            self.assertNotEqual(replies.classify(text), 'wants_details', text)
+        self.assertEqual(replies.classify('This mailbox is not monitored. Please submit your request through our privacy portal. '
+                                          'For more information about exercising your rights, visit international-regions.'), 'use_form')
+        for text in ('We need additional information to locate your record.',
+                     'We require some more details before proceeding.',
+                     'Please provide us with additional identifiers.',
+                     'Further information is required to locate your record.',
+                     'Send more information to verify your identity.',
+                     'Please provide additional information.', 'Please send further details.'):
+            self.assertEqual(replies.classify(text), 'wants_details', text)
+
     def test_a_pointer_to_a_page_stops_where_a_demand_or_a_receipt_starts(self):
         # A receipt that names a form or a portal is still a receipt, and a demand that also points to a page still asks.
         for text, kind in {
@@ -244,6 +368,27 @@ class ReplyTests(FdbCase):
         }.items():
             self.assertEqual(replies.classify(text), kind, text)
 
+    def test_if_you_would_like_further_information_see_our_policy_is_a_pointer_too(self):
+        # A broker's own wording, trimmed, name taken out. It said nothing was held, then pointed to its policy in a long
+        # sentence listing every right, and was read as "wants more details": the broker got an answer it never asked for.
+        wave = ('Following a verification of our database, we can confirm that we do not hold any personal data relating to you. '
+                'If you would like further information on how we process personal data, as well as the rights you have when your '
+                'personal data is processed (right of access, right to object, right to withdraw consent, right to rectification, '
+                'right to erasure, right to restriction of processing, the right to data portability and the right to lodge a '
+                'complaint with the Data Protection Authority) and how to exercise them, please refer to our data protection policy.')
+        self.assertEqual(replies.classify(wave), 'no_record')
+        self.assertNotEqual(replies.classify('If you would like further information on how we process personal data, please refer to our '
+                                             'data protection policy.'), 'wants_details')
+        self.assertNotEqual(replies.classify('If you wish to receive further information about your rights, please visit our privacy notice.'),
+                            'wants_details')
+        # A demand is still a demand.
+        for text in ('If you would like us to delete your data we need further information to locate you.',
+                     'If you would like further information to be removed, please provide your postal address.',
+                     'If you would like further information to be removed, please provide your postal address and see our policy.',
+                     'We hold no data about you. If you wish to receive further details, please send your postcode and then consult our policy.',
+                     'We require additional information before we can act. If you would like to know why, see our policy.'):
+            self.assertEqual(replies.classify(text), 'wants_details', text)
+
     def test_a_list_of_team_addresses_sends_the_letter_to_the_privacy_one(self):
         team = ('Thanks for reaching out! This inbox ( hello@{d} ) is not monitored. Please contact the right team below so we can help: '
                 'sales@{d} - Plans and pricing. billing@{d} - Invoices. support@{d} - Technical issues. {inbox}@{d} - Privacy questions, '
@@ -256,6 +401,26 @@ class ReplyTests(FdbCase):
             broker['email'], request['state'] = 'hello@' + domain, 'sent'  # the letter went to the general inbox
             result = replies.read_reply(self.state, ref, team.format(d=domain, inbox=inbox))
             self.assertEqual((result['kind'], broker['email']), ('moved', inbox + '@' + domain), inbox)
+
+    def test_a_general_inbox_that_names_its_privacy_team_moves_the_letter(self):
+        # Issue 173: AmeriList's automatic answer from the general mailbox Texas lists. Its last line carries the taught
+        # "does not constitute confirmation" (received), which must not hide the address it names.
+        reply = ('Thank you for contacting AmeriList. Please be advised that you have reached the incorrect email address for '
+                 'privacy-related removal requests. All privacy inquiries, data removal requests, and opt-out requests should be '
+                 'directed to our dedicated Privacy Compliance Department at: privacy.compliance@{d} Kindly resend your request to '
+                 'the email address above to ensure it is received and handled by the appropriate department. Thank you for your '
+                 'cooperation and understanding. Best regards, AmeriList Please note: This is an automated response and does not '
+                 'constitute confirmation that your removal request has been processed.')
+        request = self.sent_request('california')
+        broker = self.state['brokers'][request['broker']]
+        domain = broker['email'].split('@')[1]
+        broker['email'] = 'info@' + domain  # the letter went to the general inbox
+        result = replies.read_reply(self.state, request['ref'], reply.format(d=domain))
+        self.assertEqual((result['kind'], broker['email'], request['state']), ('moved', 'privacy.compliance@' + domain, 'draft'))
+        # A receipt that sends questions somewhere else moves nothing.
+        for receipt in ('Thank you, we have received your request. Any questions should be directed to support@{d}.',
+                        'We received your request and will respond within 45 days. Questions about this policy should be sent to legal@{d}.'):
+            self.assertEqual(replies.classify(receipt.format(d=domain)), 'received', receipt)
 
     def test_we_got_it_and_it_is_pending_is_not_a_refusal(self):
         # A refusal refuses; "not yet" and "if we cannot" do not.
@@ -316,8 +481,8 @@ class ReplyTests(FdbCase):
             'We need additional information. If more details are required, we will ask.': 'wants_details',
             'If more information is required, please send your date of birth and address.': 'wants_details',
             # ... and so is a deletion said now, with or without a confirmation still to come.
-            'We can confirm that your record has been opted out.': 'done',
-            'Your record has been opted out. We will send you a confirmation email.': 'done',
+            'We can confirm that your record has been opted out.': 'suppressed',
+            'Your record has been opted out. We will send you a confirmation email.': 'suppressed',
             'Your data has been deleted, and you will receive an email confirming this.': 'done',
         }.items():
             self.assertEqual(replies.classify(text), kind, text)
@@ -368,6 +533,137 @@ class ReplyTests(FdbCase):
         left = replies.without_our_words(theirs + '\n\n' + mangled, replies.our_letters(self.state, request))
         self.assertNotIn('no record', left)
         self.assertEqual(replies.classify(left), replies.classify(theirs))
+
+    def test_a_sale_opt_out_alone_is_not_a_deletion(self):
+        # Issue 136: the letter asks for both, so a reply that confirms only the "do not sell" part closes nothing, and a
+        # list of the request types they processed closes it only when the deletion is among them.
+        for text, kind in {
+            'Your Do Not Sell request has been processed.': 'suppressed',
+            'We have processed your Do Not Sell request.': 'suppressed',
+            'These are the request types we have processed: 1. Do not sell my personal information': 'suppressed',
+            'These are the request types we processed: 1. Do not sell my personal information': 'suppressed',
+            'You have been opted out of the sale of your personal information.': 'suppressed',
+            'Your Do Not Sell request has not been processed yet.': 'received',
+            'This does not constitute confirmation that your Do Not Sell request has been processed.': 'received',
+            'Your Do Not Sell request has been processed. We will delete your data within 45 days.': 'received',
+            'These are the request types we processed: 1. Delete my personal information': 'done',
+            'These are the request types we have processed: 1. Do not sell my personal information 2. Delete my personal information': 'done',
+            'We have processed your request to delete your data and your do not sell request.': 'done',
+            'Your data has been deleted and you have been opted out of the sale of your information.': 'done',
+            # Hiding a listing does not establish deletion of the underlying data.
+            'Your listing has been opted out.': 'suppressed',
+            'We have opted you out.': 'suppressed',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_what_you_gave_them_is_not_in_their_database(self):
+        # Five brokers sent the first one word for word, and each was read as a receipt and left open.
+        for text in ('Dear Sender, Thank you for your email. We would like to inform you that the information mentioned in your message cannot be found in our database. '
+                     'There is no need to provide such information when submitting a request, unless we specifically ask you to do so.',
+                     'Thank you for your request. The details you provided could not be found in our systems.',
+                     'We have received your request. Your email address can\'t be located in our records.',
+                     'Thank you for your request. Based on this search, we do not hold any personal data relating to you under these identifiers. It will be deleted afterwards.',
+                     'Your request has been honored. We have checked our systems and we do not hold any of your data. Additionally, we have added your IDs to an exclusion list.'):
+            self.assertEqual(replies.classify(text), 'no_record', text)
+        # About the letter, a condition, part of what they hold, or a sentence that goes on: none of these says nothing is held.
+        for text in ('We have received your email. Information about your request cannot be found in our database.',
+                     'Thank you for your email. Your request details cannot be found in our systems.',
+                     'We have received your request. If your email address cannot be found in our database, we will let you know.',
+                     'We have received your request. Your email address cannot be found in our database yet.',
+                     'We have received your request. Your name cannot be found in our database of newsletter readers, and we are checking the others.',
+                     'We have received your request. We do not hold any of your data beyond the retention period.',
+                     'We have received your request. We do not hold any of your data in our marketing database.',
+                     'We have received your request. We do not hold any personal data relating to you under these terms.'):
+            self.assertEqual(replies.classify(text), 'received', text)
+        self.assertEqual(replies.classify('Your email address cannot be found in our database. Please provide your full name and phone number.'), 'wants_details')
+        self.assertEqual(replies.classify('We cannot confirm whether other records exist. The information you provided cannot be found in our database.'), 'unclear')
+
+    def test_generic_or_provisional_search_results_leave_the_request_open(self):
+        for text in ('Information cannot be found in our database.',
+                     'Your name cannot be found in our database. We are checking other records.',
+                     'The request details you provided cannot be found in our systems.',
+                     'Your email address cannot be found in our database. We are checking other records.',
+                     'Our search is ongoing. The details you provided cannot be found in our records.',
+                     'The information mentioned in your message cannot be found in our database. We will check our archives.',
+                     'We do not hold any of your data. We are still searching other systems.'):
+            self.assertNotEqual(replies.classify(text), 'no_record', text)
+        self.assertEqual(replies.classify('Your email address cannot be found in our database. Your request remains open.'), 'received')
+        self.assertEqual(replies.classify('We are checking other records. Please provide additional information.'), 'wants_details')
+
+    def test_have_not_found_says_nothing_is_held_unless_the_search_goes_on(self):
+        # Issue 137: "have not found" is read as "did not find" was, but only when what was looked for follows the verb
+        # and the sentence does not say the search continues. Read last, so a receipt, a demand or a hedge still wins.
+        for text, kind in {
+            'We did not find any records matching your details.': 'no_record',
+            'We have not found any records matching your details.': 'no_record',
+            'We have not found information in our databases that matches the details you gave.': 'no_record',
+            'We have not been able to find any records matching your details.': 'no_record',
+            'We were not able to locate any information about you.': 'no_record',
+            'Following a search of our systems, we did not identify any personal data relating to you.': 'no_record',
+            'We have not found a match yet. We will review the remaining data and contact you.': 'received',
+            'We have not found any records. Your request remains open while we check our archive.': 'received',
+            'We have not found any records yet and need more time.': 'unclear',
+            'We have not found any records so far.': 'unclear',
+            'We have not yet found any records.': 'unclear',
+            'At this stage we have not found any records, and the search continues.': 'unclear',
+            'We have not found your request in our records.': 'unclear',
+            'We did not find your request in our records.': 'unclear',
+            'We did not find your email in our inbox. Please resend it.': 'unclear',
+            'We could not find any email address matching yours in our records.': 'no_record',
+            'We did not find an email address matching yours in our database, so we hold no data about you.': 'no_record',
+            "Thank you for your message. Our data is organised by professional email address and company domain, not by "
+            "name, and we could not find an email address or phone number in the body of your message. Please reply with "
+            "the email addresses and phone numbers you would like us to remove, written in the body of the email.": 'wants_details',
+            'We did not find your request, but we did not find any records about you either.': 'no_record',
+            'We have not found any records matching your details. To proceed, please send a copy of your government-issued ID.': 'wants_id',
+            'We have not found any records. We cannot confirm whether we hold information under another email.': 'unclear',
+            # "did not identify" beside a refusal or a demand is the refusal or the demand (issue 138)
+            'Your email did not identify any personal data we could match, so we cannot verify you.': 'refused',
+            'Your message did not identify any personal data. Please provide your full name and address.': 'wants_details',
+            'We did not identify any problems with your request and will delete your data.': 'received',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_rules_people_sent_in_from_issue_168(self):
+        # Three of the eleven go in. "We will promptly fulfill your request" is a promise, so it is a receipt and not "done".
+        for text, kind in {
+            'Please resubmit using the form linked in our privacy policy.': 'use_form',
+            'Acme has none of the personal data provided.': 'no_record',
+            'Acme has none of the personal data provided. To search further, please send a copy of your ID.': 'wants_id',
+            'We will promptly fulfill your request using the information you provided.': 'received',
+            # Left out: "we only process verified requests" taught as click_link would hide an ID demand, and
+            # "has been updated" taught as received would hide a refusal.
+            'We only process verified requests. Please reply with a copy of your government-issued photo ID.': 'wants_id',
+            'Our privacy policy has been updated. We cannot process requests sent by an authorized agent.': 'refused',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_an_auto_reply_that_says_it_confirms_nothing_closes_nothing(self):
+        # Issue 138: an auto-responder said the request "has been processed" only to say it does not confirm that.
+        for text, kind in {
+            'Thank you. This automatic acknowledgement does not constitute confirmation that your request has been processed.': 'received',
+            'This message does not confirm that processing has been completed.': 'received',
+            'This is not a confirmation that your request has been completed.': 'unclear',
+            'Your data has been deleted. This email does not constitute legal advice.': 'done',
+            'Please click on the following link to continue.': 'click_link',
+            'Your data has been deleted. To give feedback, please click on the following link.': 'done',
+            'This mailbox is not a designated channel for data subject requests.': 'use_form',
+            'We do not accept email as a submission method for privacy requests.': 'use_form',
+            'Replies to this automated message are not reviewed.': 'received',
+            'We have your message and are handling it.': 'received',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_an_autoresponder_header_only_holds_back_a_refusal(self):
+        refusal = 'We are unable to verify your identity, so we have denied your request. This request is now closed.'
+        self.assertEqual(replies.classify(refusal), 'refused')
+        self.assertEqual(replies.classify(refusal, automatic=True), 'received')
+        # A machine's label says nothing about what the mail asks for or says it did.
+        for text, kind in (('To continue, we need a copy of your government-issued photo ID. Please send a copy of your passport.', 'wants_id'),
+                           ('To process your request please provide your date of birth and full postal address.', 'wants_details'),
+                           ('Your information has been deleted from our systems.', 'done'),
+                           ('Greetings from the support team.', 'unclear')):
+            self.assertEqual(replies.classify(text, automatic=True), kind, text)
 
     def test_a_reply_it_cannot_read_is_taught_once_and_read_from_then_on(self):
         request = self.sent_request('california')
@@ -531,6 +827,77 @@ class ReplyTests(FdbCase):
         self.assertEqual(self.state['requests'][other['ref']]['state'], 'no_record')
         self.assertEqual(replies.read_reply(self.state, request['ref'], mixed)['kind'], 'refused', 'the reference it names is fine')
 
+    def test_uk_searches_that_still_need_work_stay_open(self):
+        for text in ('We do not hold you on our database as a customer. Our marketing team is checking its lists.',
+                     'This mailbox does not hold any personal data. Your request has been forwarded.',
+                     'We have been unable to find your original request in our records.',
+                     'Your request has been actioned and your details will be removed within 28 days.',
+                     'Here are the request types we processed: 1. Do not sell or share my personal information. Your deletion request is pending identity verification.'):
+            self.assertNotIn(replies.classify(text), ('done', 'no_record'), text)
+        self.assertEqual(replies.classify('If you believe we hold other information, please provide your postal address and postcode.'), 'wants_details')
+        self.assertNotEqual(replies.classify('This inbox is not checked regularly. We will respond by 5 January.'), 'use_form')
+
+    def test_uk_list_brokers_say_nothing_is_held_in_their_own_words(self):
+        # Replies to UK GDPR letters from UK marketing-list brokers, trimmed, names taken out. Each was read as "unclear",
+        # as "received", or as a demand for details, and a demand read into a closing reply gets an answer and then a
+        # final notice sent to a broker that had already complied.
+        for text in (
+            'Thank you for the additional details. We can confirm that we do not hold you on our database.',
+            'Based on the information you have provided, I can confirm we do not hold your personal data on our database.',
+            'Thank you for providing your postcode. Having completed our searches, we can confirm that we do not hold any matching records. '
+            'However, we have added your details to our suppression file. Could you please confirm whether you have received anything referencing us?',
+            'We have now checked our consumer database using your name and postal address and do not hold any personal data about you.',
+            'Thank you for your request. I can see no evidence of PII data processing based on the information supplied.',
+            'Following our searches using the information provided, we have been unable to locate any matching personal data to erase.',
+            'We have searched our records using the email addresses provided but have been unable to locate any records matching your details. '
+            'If you would like us to investigate this matter further, please could you provide some additional information about the communication you received?',
+            'I have conducted a reasonable search but I am unable to locate any records relating to the details provided. '
+            'If you believe that we hold other information, please can you provide further information such as your address details.',
+        ):
+            self.assertEqual(replies.classify(text), 'no_record', text)
+        # Not finding you is not finding nothing, and a list they have not searched is not an empty one.
+        for text in ('We have been unable to identify you from the information provided. Could you please provide your postcode?',
+                     'We do not hold consumer email addresses, and a name alone is not enough to identify an individual.',
+                     'We have searched our systems but have been unable to identify any matching records. As we mostly deal in postal '
+                     'marketing, could you please provide your postcode to enable us to conduct further searches?',
+                     'We do not hold any information about you on our business database. Our consumer database is postal only. '
+                     'If you would like us to check it, please send us at least the first line of your address and your postcode.'):
+            self.assertNotEqual(replies.classify(text), 'no_record', text)
+
+    def test_a_postal_list_asks_for_a_postcode_and_that_is_a_demand_for_details(self):
+        # A UK list broker keys its list on the postal address. Until it has one it has searched nothing.
+        for text in ('We have searched our systems but have been unable to identify any matching records. As we mostly deal in postal '
+                     'marketing, could you please provide your postcode to enable us to conduct further searches?',
+                     'Would you mind providing your full postal address and postcode please as we master data at an address level.',
+                     'Our database consists of names and addresses. To be able to confirm if we hold your details and to remove them, '
+                     'we will require your full name, address and postcode.',
+                     'We do not hold any information about you on our business database. Our consumer database is postal only. '
+                     'If you would like us to check it, please send us at least the first line of your address and your postcode.',
+                     'If you would like us to proceed please provide additional information so we can locate you.'):
+            self.assertEqual(replies.classify(text), 'wants_details', text)
+        # Thanks for details, an offer to look again and a receipt's standing line ask for nothing.
+        for text in ('Thank you for the additional details. We will be in touch.',
+                     'Thanks for getting in touch with us. We have given your email a unique reference number. We aim to respond within 7 days. '
+                     'If you have not already done so, please provide your full name, date of birth and full address as this may help us to resolve your query faster.',
+                     'We have placed your details on our suppression list. If we reasonably need further information to confirm your identity, '
+                     'the month runs from when we receive it.'):
+            self.assertNotEqual(replies.classify(text), 'wants_details', text)
+
+    def test_actioned_is_done_and_a_receipt_that_names_a_form_for_other_addresses_is_a_receipt(self):
+        for text in ('Thank you for contacting us and requesting that we stop processing your personal information for future mailings. '
+                     'I can confirm this was actioned on 10/12/2026. Please visit our Privacy Policy for further information about how we process your personal information.',
+                     'Thank you for submitting your privacy request! Here are the request types we processed: 1. Please delete my personal information'):
+            self.assertEqual(replies.classify(text), 'done', text)
+        for text in ('Your request will be actioned within 28 days.', 'Once your request has been actioned, we will write to you.'):
+            self.assertNotEqual(replies.classify(text), 'done', text)
+        self.assertEqual(replies.classify(
+            'We have received your Deletion request. Please note that each request only covers ONE email address. If you have more than one email '
+            'address to submit, please submit an individual request per email using our webform. Otherwise, no action is necessary.'), 'received')
+        self.assertEqual(replies.classify('Please submit your request using our webform.'), 'use_form')
+        self.assertEqual(replies.classify(
+            'THIS EMAIL IS AN AUTOMATED RESPONSE. PLEASE BE AWARE THAT THIS EMAIL INBOX IS NOT CHECKED FREQUENTLY. '
+            'To submit a data deletion request, please click on the following link.'), 'use_form')
+
     def test_a_reply_to_a_letter_sent_by_hand_and_never_recorded_is_read(self):
         """Issue 96: the letter went from the send page's Gmail button and nobody told the tool, so the broker's reply was
         refused with "That letter has not been sent yet". A reply that names the request is proof that it went."""
@@ -551,7 +918,8 @@ class ReplyTests(FdbCase):
         self.assertEqual(moved['sent_at'], sent_at, 'the day it first went out is kept')
 
     def test_our_own_letters_quoted_back_are_not_read_as_the_broker_speaking(self):
-        for place in laws.PLACES:  # every law's letter, each broker a new request
+        for place in laws.PLACES:  # every law's letter; the last one's requests are cleared so the fixture's 30 brokers last for any number of places
+            self.state['requests'].clear()
             request = self.sent_request(place)
             profile, broker = self.state['profile'], self.state['brokers'][request['broker']]
             law = request['law']
@@ -576,6 +944,7 @@ class ReplyTests(FdbCase):
                     self.assertEqual(replies.classify(replies.without_our_words(below, replies.our_letters(self.state, request))), 'no_record', 'an answer under the quote is read too')
         # A real ticket closure that quoted the whole letter after "wrote:" was read as a refusal, because the letter
         # asks for "the specific reason any part of this request is declined". The reference in the quote still finds it.
+        self.state['requests'].clear()
         request = self.sent_request('us_other')
         closing = ('Dear Requestor, Thank you for submitting a deletion request. We have submitted your information into the '
                    'platform our organization uses to process data deletion requests. Once the deletion request is complete, you '
@@ -587,6 +956,55 @@ class ReplyTests(FdbCase):
         self.assertEqual((result['ref'], result['kind'], result['answer']), (request['ref'], 'received', None))
         self.assertEqual(request['state'], 'acknowledged')
 
+    def test_a_denied_demand_and_an_empty_search_close_the_request(self):
+        # Wordings from brokers' replies. Each held nothing, or pointed to a form, and several got a letter arguing
+        # about a demand or a refusal they had not made.
+        for text, kind in [
+            ('We were unable to locate any matching professional profiles. Our previous request for additional information was intended '
+             'to assist in identifying any associated profiles. Your privacy request has not been refused, and you are not required to '
+             'provide additional information.', 'no_record'),
+            ('We were unable to locate any profile matching the identifying information you provided. Your request has not been refused, '
+             'and no additional information or verification is required from you.', 'no_record'),
+            ('The company is not asking you to provide any further information. As explained, the company does not hold any data relating '
+             'to you in its database.', 'no_record'),
+            ('We have received your request. Following our checks, we do not hold any personal data matching the identifiers you provided '
+             '(email address).', 'no_record'),
+            ('We therefore do not hold any data records in this regard that need to be erased. Further information on the information '
+             'obligations under Article 13 of the GDPR is available at broker.example/info', 'no_record'),
+            ('We conducted a reasonable search of our systems and the company was unable to locate personal information associated with the '
+             'individual identified in your request. You may submit requests through the consumer privacy portals of our suppliers.', 'no_record'),
+            ('Our team has received the information you submitted, and is unable to find that information in our databases.', 'no_record'),
+            ('We did not identify any matching records in our current dataset. Providing additional information is not required for your '
+             'recorded opt-out to remain in effect.', 'no_record'),
+            ('Thank you for contacting us. We need to gather a few extra details to locate the record you are requesting to remove. Please '
+             'respond with the information below: first and last name, city and state, link to the profile.', 'wants_details'),
+            ('This address is not an approved method for submitting data privacy requests. Requests sent to this address cannot be '
+             'processed. To submit a request, please follow the instructions in our privacy notice.', 'use_form'),
+        ]:
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_the_same_words_beside_a_demand_or_an_open_search_still_count(self):
+        for text, kind in [
+            ('No further information is required other than a copy of your passport.', 'wants_id'),
+            ('You are not required to provide additional information, but please send a copy of your passport.', 'wants_id'),
+            ('We were unable to locate a profile matching the provided information. Please respond with additional information such as '
+             'your profile URL.', 'wants_details'),
+            ('Our previous request for additional information was not answered.', 'wants_details'),
+            ('We need further information about you, which can be found on your account page.', 'wants_details'),
+            ('We have received your request. We do not hold any personal data for longer than needed.', 'received'),
+            ('We have received your request. We do not hold any personal data relating to you other than your marketing profile.', 'received'),
+            ('We have received your message but our team was unable to find your request in our records.', 'received'),
+        ]:
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_nothing_held_in_one_part_of_the_business_leaves_the_request_open(self):
+        # A search of one database, product or country cannot settle the whole request.
+        for text in ['We do not hold any personal data about you in our marketing database.',
+                     'We do not hold any personal data relating to you in our UK systems, but our US affiliate may.',
+                     'We do not hold any personal information concerning you in this particular product.',
+                     'We do not hold any personal data matching you in our consumer files at this time.']:
+            self.assertNotEqual(replies.classify(text), 'no_record', text)
+
     def test_a_link_to_click_is_explained_and_never_followed_or_answered(self):
         request = self.sent_request()
         result = replies.read_reply(self.state, request['ref'], 'Please click the link below to verify your email address.')
@@ -594,6 +1012,10 @@ class ReplyTests(FdbCase):
         self.assertIsNone(result['answer'])
         self.assertIn('never clicks links', result['meaning'])
         self.assertEqual(self.state['requests'][request['ref']]['state'], 'sent', 'the request stays open')
+        expired = replies.read_reply(self.state, request['ref'], 'Your verification link has expired.')
+        self.assertIn('formproblem ' + request['ref'] + ' broken', expired['meaning'])
+        self.assertNotIn('click it yourself', expired['meaning'])
+        self.assertFalse(records.unsent(self.state))
 
     def test_a_second_use_our_form_reply_after_the_form_went_in_changes_nothing(self):
         request = self.sent_request('california')
@@ -609,3 +1031,41 @@ class ReplyTests(FdbCase):
         self.assertEqual(again['kind'], 'use_form')
         self.assertIn('already submitted', again['meaning'])
         self.assertEqual((request['state'], request['due_at']), ('sent', due), 'it stays off the forms page and the clock keeps running')
+
+    def test_moved_reply_preserves_alias_domain_and_clears_via_form_and_form_only_answer_skips_mail_queue(self):
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.com', 'Sampleville', 'CA', 'USA', 'california', alias_domain='optout.example.net')
+        self.state['brokers']['b-1'] = {'name': 'Form Then Move LLC', 'email': 'old@move.example.com', 'website': 'https://move.example.com'}
+        request = tracker.prepare(self.state, 1)[0]
+        tracker.mark_sent(self.state, [request['ref']])
+        replies.read_reply(self.state, request['ref'], 'Please submit your request through our privacy portal.')
+        self.assertEqual(request['state'], 'form')
+        self.assertEqual(request['via'], 'form')
+        moved = replies.read_reply(self.state, request['ref'], 'This inbox is no longer monitored. Please send your request to dpo@move.example.com instead.')
+        self.assertEqual(moved['kind'], 'moved')
+        self.assertNotIn('via', request)
+        self.assertEqual(request['state'], 'draft')
+        self.assertIn('1798.105', request['body'])
+        expected_from = 'From: form-then-move@optout.example.net'
+        self.assertIn(expected_from, Path(request['draft']).read_text(encoding='utf-8'))
+        self.assertIn(request['ref'], [i['ref'] for i in records.unsent(self.state)])
+
+        # Form-only broker with empty email: answering a refusal does not queue an empty-To email.
+        self.state['brokers']['form-only'] = {'name': 'Form Only Broker', 'email': '', 'website': 'https://formonly.example.com'}
+        sheet = tracker.prepare_forms(self.state, 1, 'form only')[0]
+        tracker.mark_sent(self.state, [sheet['ref']])
+        refused = replies.read_reply(self.state, sheet['ref'], 'Please send a copy of your passport.')
+        self.assertEqual(refused['kind'], 'wants_id')
+        self.assertEqual(refused['answer']['to'], '')
+        self.assertEqual(refused['answer']['draft'], '')
+        self.assertEqual(self.state.get('mail', []), [])
+        self.assertNotIn(sheet['ref'], [i['ref'] for i in records.unsent(self.state)])
+        # Second refusal sets notice_due so chase waits 7 days before complaining.
+        second = replies.read_reply(self.state, sheet['ref'], 'We still require your photo ID.')
+        self.assertEqual(second['answer']['kind'], 'final_notice')
+        self.assertEqual(second['answer']['to'], '')
+        self.assertEqual(second['answer']['draft'], '')
+        self.assertEqual(self.state.get('mail', []), [])
+        self.assertIn('notice_due', sheet)
+        self.assertEqual(tracker.chase(self.state)['complaints'], [], 'final notice still has its 7 days')
+        sheet['notice_due'] = clock.now() - 1
+        self.assertEqual([c['ref'] for c in tracker.chase(self.state)['complaints']], [sheet['ref']])

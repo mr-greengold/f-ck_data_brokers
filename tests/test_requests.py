@@ -158,6 +158,7 @@ class RequestTests(FdbCase):
 
     def test_skip_with_the_reference_of_an_unsent_first_letter_leaves_that_broker_out(self):  # issue 64
         self.person()
+        tracker.accept_letters_warning(self.state)
         storage.save(self.state)
         with contextlib.redirect_stdout(io.StringIO()) as shown:
             self.assertEqual(cli.main(['letters', '--limit', '2']), 0)
@@ -237,6 +238,26 @@ class RequestTests(FdbCase):
         tracker.mark_sent(state, [quiet['ref']])
         quiet.update(due_at=clock.now() - 40 * clock.DAY, reminded=clock.now() - 30 * clock.DAY)
         self.assertEqual(tracker.chase(state)['complaints'], [])
+
+    def test_a_broker_that_only_said_received_is_reminded_once_and_can_be_reported_too(self):
+        # "We received your request" is not a deletion: when the deadline passes with nothing more, the broker is asked
+        # to confirm what it did, once, and a broker that stays quiet after that is reported like a silent one.
+        request = self.sent_request('canada_other')
+        self.assertEqual(replies.read_reply(self.state, request['ref'], 'Thank you. We have received your request.')['kind'], 'received')
+        self.assertEqual(request['state'], 'acknowledged')
+        self.assertEqual(tracker.chase(self.state)['reminders'], [], 'not before the deadline')
+        request['due_at'] = clock.now() - 1
+        reminders = tracker.chase(self.state)['reminders']
+        self.assertEqual([r['ref'] for r in reminders], [request['ref']])
+        self.assertRegex(reminders[0]['body'], r'That was \d+ days ago, and you have not confirmed that it was carried out\.')
+        self.assertEqual(tracker.chase(self.state)['reminders'], [], 'one reminder, not a campaign')
+        tracker.mark_sent(self.state, [request['ref']])  # the reminder went
+        self.assertEqual(request['state'], 'acknowledged', 'they still said "received" and nothing more')
+        self.assertEqual(tracker.chase(self.state)['complaints'], [], 'not straight after the reminder')
+        request['reminded'] = clock.now() - 15 * clock.DAY
+        complaint = tracker.chase(self.state)['complaints'][0]
+        self.assertEqual(complaint['why'], 'did not carry it out, even after a reminder')
+        self.assertEqual(complaint['regulator'], 'the Office of the Privacy Commissioner of Canada')
 
     def test_a_reminder_or_final_notice_counts_from_when_it_goes_not_when_it_is_written(self):
         # Issue 113: a complaint must never describe a notice the broker never got.
@@ -349,6 +370,7 @@ class RequestTests(FdbCase):
             self.assertIn('Nothing was sent', quiet['notes'][-1])
             # With the password set, it sends and records.
             person.set_profile(self.state, 'Avery Exampleton', 'avery@gmail.com', 'Sampleville', 'CA', 'USA', 'california')
+            tracker.accept_letters_warning(self.state)
             seen, server, no_wait = self.mail_server()
             with server, no_wait, mock.patch.dict(os.environ, {'FDB_SMTP_PASS': 'app-password-for-test'}):
                 sent = tracker.routine(self.state, 0, send=True)
@@ -408,3 +430,66 @@ class RequestTests(FdbCase):
         other_sheet['reminded'] = clock.now() - (tracker.SILENCE_DAYS + 1) * clock.DAY
         self.assertEqual([c for c in tracker.chase(self.state)['complaints'] if c['ref'] == other_sheet['ref']], [])
         self.assertEqual(self.state.get('mail', []), [])
+
+    def test_duplicate_mark_sent_logs_once_and_dead_email_clears_queued_mail(self):
+        request = self.sent_request('california')
+        draft = tracker.prepare(self.state, 1)[0]
+        self.assertEqual(tracker.mark_sent(self.state, [draft['ref'], draft['ref']]), [draft['ref']])
+        self.assertEqual(sum('Sent.' in line for line in draft['log']), 1)
+        replies.read_reply(self.state, request['ref'], 'Please send a copy of your passport.')
+        self.assertEqual([m['label'] for m in self.state['mail']], ['answer-wants_id'])
+        roster.take(self.state, {request['broker']: {'name': self.state['brokers'][request['broker']]['name'], 'email': '', 'website': 'https://broker1.example.com'}})
+        self.assertEqual(self.state['mail'], [])
+        self.assertEqual(records.unsent(self.state), [])
+
+    def test_shared_emails_shows_addresses_used_by_multiple_brokers(self):
+        self.person('california')
+        self.state['brokers']['shared-1'] = {'name': 'Shared Group Broker A', 'email': 'privacy@shared.example.com', 'website': ''}
+        self.state['brokers']['shared-2'] = {'name': 'Shared Group Broker B', 'email': 'Privacy@shared.example.com', 'website': ''}
+        self.state['brokers']['shared-3'] = {'name': 'Shared Group Broker C', 'email': 'also@shared.example.com', 'website': ''}
+        self.state['brokers']['solo'] = {'name': 'Solo Broker', 'email': 'solo@example.com', 'website': ''}
+
+        made = {r['broker']: r for r in tracker.prepare(self.state, 20, match='Shared Group')}
+        tracker.mark_sent(self.state, [r['ref'] for r in made.values()])
+        solo = tracker.prepare(self.state, 20, match='Solo')[0]
+        tracker.mark_sent(self.state, [solo['ref']])
+
+        # shared_emails finds only the address with multiple brokers
+        shared = tracker.shared_emails(self.state)
+        self.assertEqual(shared, {'privacy@shared.example.com': ['Shared Group Broker A', 'Shared Group Broker B']})
+
+        # listing includes shared note for each broker in the group
+        listing = tracker.listing(self.state, text='Shared Group')
+        notes = {row['company']: row['shared'] for row in listing['rows']}
+        self.assertEqual(notes['Shared Group Broker A'], 'Shares an email address with Shared Group Broker B')
+        self.assertEqual(notes['Shared Group Broker B'], 'Shares an email address with Shared Group Broker A')
+        self.assertEqual(notes['Shared Group Broker C'], '')
+
+        # status includes shared_addresses
+        status = tracker.status(self.state)
+        self.assertIn('privacy@shared.example.com -> Shared Group Broker A, Shared Group Broker B', status['shared_addresses'])
+        self.assertNotIn('also@shared.example.com', ' '.join(status['shared_addresses']))
+        self.assertNotIn('solo@example.com', ' '.join(status['shared_addresses']))
+
+        # Solo broker has no shared note
+        solo_listing = tracker.listing(self.state, text='Solo')
+        self.assertEqual(solo_listing['rows'][0]['shared'], '')
+
+        # Even a filtered, one-row list must not name the other broker when shared.
+        hidden = tracker.listing(self.state, text='Broker A', hide=True)
+        self.assertEqual(hidden['rows'][0]['shared'], '')
+        with contextlib.redirect_stdout(io.StringIO()) as shown:
+            commands.do_list(self.state, hide=True)
+        self.assertIn('company 1', shown.getvalue())
+        self.assertNotIn('Shared Group', shown.getvalue())
+        self.assertNotIn('shared.example.com', shown.getvalue())
+
+        # A draft or a form for the same address is not another letter to that inbox.
+        for via in ('draft', 'form'):
+            self.state['brokers'][via] = {'name': 'Extra ' + via, 'email': 'privacy@shared.example.com', 'website': ''}
+        extra = tracker.prepare(self.state, 2, match='Extra')
+        form = next(r for r in extra if r['broker'] == 'form')
+        form['via'] = 'form'
+        tracker.mark_sent(self.state, [form['ref']])
+        self.assertEqual(tracker.shared_emails(self.state), shared)
+        self.assertTrue(all(not row['shared'] for row in tracker.listing(self.state, text='Extra')['rows']))

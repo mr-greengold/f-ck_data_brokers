@@ -39,6 +39,7 @@ class SendingTests(FdbCase):
         person.set_profile(self.state, 'Avery Exampleton', 'avery@gmail.com', '', '', '', 'california')
         roster.import_registry(self.state, REGISTRY)
         letters = [r['ref'] for r in tracker.prepare(self.state, 5)]
+        tracker.accept_letters_warning(self.state)
         storage.save(self.state)
         self.assertTrue(pages.MENU_SEND in Path(pages.write_send_page(self.state)).read_text(encoding='utf-8'), 'the page says how, for the menu too')
         seen, server, no_wait = self.mail_server()
@@ -87,11 +88,13 @@ class SendingTests(FdbCase):
         """Issue #44: "send" printed its help and stopped for any address outside the few providers it knows."""
         person.set_profile(self.state, 'Avery Exampleton', 'avery@example.org', '', '', '', 'other')
         roster.import_registry(self.state, REGISTRY)
-        tracker.prepare(self.state, 1)
         for typed, host in (('mail.example.org', ('mail.example.org', 587)), ('', None)):
+            tracker.prepare(self.state, 1)
+            tracker.accept_letters_warning(self.state)
             seen, server, no_wait = self.mail_server()
-            asked, answers = [], iter([typed])
+            asked, answers = [], iter([typed])  # typed at a terminal, where the password is asked without showing it
             with server, no_wait, mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()) as shown, \
+                    mock.patch('sys.stdin', mock.Mock(isatty=lambda: True)), \
                     mock.patch('builtins.input', lambda prompt='': asked.append(prompt) or next(answers)), \
                     mock.patch.object(getpass, 'getpass', lambda prompt: asked.append(prompt) or 'app-password-for-test'):
                 commands.attempt(lambda: commands.do_send(self.state))
@@ -112,6 +115,7 @@ class SendingTests(FdbCase):
             person.set_profile(self.state, 'Avery Exampleton', address, '', '', '', 'other')
             roster.import_registry(self.state, REGISTRY)
             tracker.prepare(self.state, 1)
+            tracker.accept_letters_warning(self.state)
             seen, server, no_wait = self.mail_server()
             asked, answers = [], iter([typed])
             with server, no_wait, mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()) as shown, \
@@ -215,6 +219,12 @@ class SendingTests(FdbCase):
         tracker.prepare(self.state, 1)
         self.assertIn('too long for some mail apps', Path(pages.write_send_page(self.state)).read_text(encoding='utf-8'))
 
+    def test_invalid_smtp_port_raises_oops(self):
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@gmail.com', '', '', '', 'california')
+        for bad in ('abc', '0', '99999'):
+            with mock.patch.dict(os.environ, {'FDB_SMTP_PORT': bad}), self.assertRaises(errors.Oops):
+                outbound.smtp_send(self.state['profile'], [], 'pw')
+
 
 class BrokerAddressTests(FdbCase):
     def test_each_broker_is_written_from_its_own_address_on_your_domain(self):
@@ -273,3 +283,54 @@ class BrokerAddressTests(FdbCase):
             done = tracker.send_all(self.state, 1, 'pw')
         self.assertIn('bounced', done[0])
         self.assertNotEqual(self.state['requests'][request['ref']]['state'], 'sent')
+
+    def test_your_providers_sending_limit_stops_the_run_and_marks_no_address_dead(self):
+        """Issue 139: Posteo refuses a new account's 51st email in an hour at the recipient, the step at which a server
+        says an address does not exist. That is your limit, not a dead broker: the run stops, what went out is recorded,
+        no request is marked bounced, and the next run sends the rest."""
+        import smtplib, time
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.com', '', '', '', 'other')
+        roster.import_registry(self.state, REGISTRY)
+        made = tracker.prepare(self.state, 4)
+        seen = {'messages': [], 'allowed': 2}
+
+        class Server(smtplib.SMTP):
+            def __init__(self, *a, **k): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def starttls(self, context=None): pass
+            def login(self, user, password): pass
+            def send_message(self, message):
+                if len(seen['messages']) >= seen['allowed']:
+                    raise smtplib.SMTPRecipientsRefused({message['To']: (521, 'Spamschutz: Der Versand ist auf 50 E-Mails pro Stunde begrenzt.'.encode())})
+                seen['messages'].append(message)
+
+        patched = (mock.patch.object(smtplib, 'SMTP', Server), mock.patch.object(time, 'sleep', lambda s: None), mock.patch.dict(os.environ, {'FDB_SMTP_HOST': 'smtp.example.net'}))
+        with patched[0], patched[1], patched[2]:
+            with self.assertRaises(errors.Oops) as stopped:
+                tracker.send_all(self.state, 20, 'pw')
+        said = str(stopped.exception)
+        self.assertIn('2 sent and recorded', said)
+        self.assertIn('limits how many emails', said)
+        self.assertIn('begrenzt', said)
+        states = [self.state['requests'][r['ref']]['state'] for r in made]
+        self.assertEqual(states.count('sent'), 2)
+        self.assertNotIn('bounced', states)
+        self.assertNotIn('form', states, 'a limit is not a dead address, so nothing moves to the form')
+        seen['allowed'] = 99  # an hour later
+        with patched[0], patched[1], patched[2]:
+            done = tracker.send_all(self.state, 20, 'pw')
+        self.assertEqual(len(done), 2)
+        self.assertEqual(len(seen['messages']), 4, 'each letter went out once')
+        # Refused before anything went out, it is still said plainly (the person, or an AI over MCP, reads it).
+        seen['allowed'], seen['messages'] = 0, []
+        self.assertTrue(tracker.prepare(self.state, 1))
+        with patched[0], patched[1], patched[2]:
+            with self.assertRaises(errors.Oops) as stopped:
+                tracker.send_all(self.state, 20, 'pw')
+        self.assertIn('limits how many emails', str(stopped.exception))
+        # A dead address said in other words is still a bounce, and a 4xx is always a wait.
+        self.assertFalse(outbound.sending_limit((550, b'5.1.1 The email account that you tried to reach does not exist')))
+        self.assertTrue(outbound.sending_limit((550, b'5.4.5 Daily user sending limit exceeded.')))
+        self.assertTrue(outbound.sending_limit((421, b'4.7.0 Try again later')))
+        self.assertFalse(outbound.sending_limit(None))
