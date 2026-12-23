@@ -1,6 +1,6 @@
 """The law: which law a letter quotes for where you live, how long a broker gets, and where to complain."""
 
-from . import clock
+from . import clock, optouts, regions
 
 
 # Where you live decides which law your letter quotes.
@@ -29,6 +29,7 @@ PLACES = {
     'canada_other': ('Canada, outside Quebec', 'pipeda'),
     'eu': ('European Union, Norway, Iceland or Liechtenstein', 'gdpr'),  # the GDPR applies in all of the EEA
     'spain': ('Spain', 'es_gdpr'),
+    'austria': ('Austria', 'at_gdpr'),
     'uk': ('United Kingdom', 'uk_gdpr'),
     'brazil': ('Brazil', 'lgpd'),
     'australia': ('Australia', 'au_privacy'),
@@ -45,11 +46,14 @@ PLACES = {
     'uruguay': ('Uruguay', 'ley_18331'),
     'israel': ('Israel', 'il_privacy'),
     'india': ('India', 'dpdp'),
+    'nepal': ('Nepal', 'policy'),  # Individual Privacy Act 2075 gives no general access or erasure right
+    'bhutan': ('Bhutan', 'policy'),  # ICMA 2018 has sectoral privacy duties; NDGF 2025 sets interim minimums
     'turkey': ('Türkiye', 'kvkk'),
     'south_korea': ('South Korea', 'kr_pipa'),
     'singapore': ('Singapore', 'sg_pdpa'),
     'hong_kong': ('Hong Kong', 'hk_pdpo'),
     'taiwan': ('Taiwan', 'tw_pdpa'),
+    'thailand': ('Thailand', 'th_pdpa'),
     'albania': ('Albania', 'al_124'),
     'bosnia_herzegovina': ('Bosnia and Herzegovina', 'ba_12'),
     'kosovo': ('Kosovo', 'xk_06'),
@@ -75,6 +79,8 @@ PLACES = {
     'suriname': ('Suriname', 'policy'),
     'paraguay': ('Paraguay', 'ley_7593'),
     'philippines': ('Philippines', 'ph_dpa'),
+    'china': ('Mainland China', 'cn_pipl'),
+    'macao': ('Macao', 'mo_pdpa'),
     'other': ('Anywhere else', 'policy'),
 }
 US_PLACES = ('california', 'colorado', 'connecticut', 'delaware', 'indiana', 'iowa', 'kentucky', 'maryland', 'minnesota', 'montana', 'nebraska', 'new_hampshire', 'new_jersey', 'oregon', 'rhode_island', 'tennessee', 'texas', 'utah', 'virginia', 'us_other')  # every US choice: an entry for "another US state" names them all, and the US tips show for each
@@ -108,9 +114,10 @@ US_PLACES = ('california', 'colorado', 'connecticut', 'delaware', 'indiana', 'io
 # Argentina and Uruguay: five business days; Peru: ten; Colombia: fifteen; Ecuador: fifteen days. The letters say so; the tool waits 30.
 # India: the DPDP Act, 2023, and the DPDP Rules, 2025, fix no time to erase; rule 14(3) puts an outer limit of ninety days on answering a grievance.
 # Taiwan: Article 13 gives 30 days for a decision on an Article 11 request, extendable by 30 with written reasons.
+# Thailand: section 30 paragraph four gives thirty days to answer an access request; the Act fixes no period for erasure or objection, so thirty days is the reminder interval.
 # South Korea, Singapore and Hong Kong: 30 days is a reminder interval only.
 # Philippines: NPC Advisory No. 2021-01 section 5(E) allows 30 working days to comply, extendable by 15 working days for a complex request with notice; the tool waits 45 days.
-# Spain uses the same 30-day reminder as the rest of the EU. Article 12(3) counts a calendar month.
+# Spain and Austria use the EU reminder interval. Article 12(3) counts a calendar month.
 # Costa Rica: five business days to decide under Article 7. The tool waits 30 days before reminding.
 # Barbados: 21 days to stop direct marketing (section 17). The Bahamas: 40 days under section 11.
 # The Bahamas still lists the 2025 replacement as not in force. Check https://laws.bahamas.gov.bs/cms/legislation/acts_only/not-in-force.html before changing the letter.
@@ -118,10 +125,12 @@ US_PLACES = ('california', 'colorado', 'connecticut', 'delaware', 'indiana', 'io
 DEADLINE_DAYS = {'ccpa': 45, 'njdpa': 45, 'vcdpa': 45, 'mncdpa': 45, 'ndpa': 45, 'nh_507h': 45, 'ocpa': 45, 'dpdpa': 45, 'mcdpa': 45, 'icdpa': 90, 'tx_541': 45, 'ucpa': 45, 'in_cdp': 45, 'ky_cdpa': 45, 'modpa': 45, 'ri_dtppa': 45, 'cpa': 45, 'ctdpa': 45, 'tipa': 45, 'us_other': 45, 'pipeda': 30, 'quebec': 30, 'gdpr': 30, 'es_gdpr': 30, 'uk_gdpr': 30, 'lgpd': 30, 'au_privacy': 30, 'nz_privacy': 35, 'fadp': 30, 'lfpdppp': 30, 'popia': 30, 'appi': 30,
                  'ley_19628': 30, 'ley_25326': 30, 'ley_1581': 30, 'lopdp_ec': 30, 'ley_29733': 30, 'ley_18331': 30, 'il_privacy': 30, 'dpdp': 30, 'kvkk': 30,
                  'kr_pipa': 30,
+                 'cn_pipl': 30, 'mo_pdpa': 30,  # reminders, not statutory response periods
                  'ph_dpa': 45,
                  'sg_pdpa': 30,
                  'hk_pdpo': 30,
                  'tw_pdpa': 30,
+                 'th_pdpa': 30,
                  'al_124': 30,
                  'ba_12': 30,
                  'xk_06': 30,
@@ -140,6 +149,8 @@ DEADLINE_DAYS = {'ccpa': 45, 'njdpa': 45, 'vcdpa': 45, 'mncdpa': 45, 'ndpa': 45,
                  'bs_dpa': 40, 'ley_7593': 30, 'policy': 30}
 
 LAW_NAME = {
+    'cn_pipl': 'Mainland China PIPL marketing objection and removal request',
+    'mo_pdpa': 'Macao personal data and direct marketing objection',
     'ccpa': 'California Consumer Privacy Act deletion and opt-out request',
     'njdpa': 'New Jersey Data Privacy Act deletion and opt-out request (N.J.S.A. 56:8-166.10)',
     'vcdpa': 'Virginia Consumer Data Protection Act deletion and opt-out request (Code of Virginia section 59.1-577)',
@@ -186,6 +197,7 @@ LAW_NAME = {
     'sg_pdpa': 'Singapore PDPA withdrawal of consent and deletion request',
     'hk_pdpo': 'Hong Kong direct marketing opt-out under sections 35G and 35L',
     'tw_pdpa': 'Taiwan PDPA objection to marketing and deletion request',
+    'th_pdpa': 'Thailand PDPA access, objection and erasure request (sections 30, 32 and 33)',
     'al_124': 'Albania direct marketing objection and erasure request',
     'ba_12': 'Bosnia and Herzegovina objection to direct marketing',
     'xk_06': 'Kosovo objection to direct marketing and erasure request',
@@ -207,6 +219,8 @@ LAW_NAME = {
 }
 
 LAW_TEXT = {
+    'cn_pipl': '\n\n'.join(optouts.REQUESTS['cn']['en']),
+    'mo_pdpa': '\n\n'.join(optouts.REQUESTS['mo']['en']),
     'ccpa': 'Under the California Consumer Privacy Act, Cal. Civ. Code section 1798.105, I request that you delete all personal information you hold about me and direct your service providers and contractors to do the same. Under section 1798.120 I also direct you not to sell or share my personal information. Please confirm within the time the law allows, and state the categories of information deleted or the specific reason any part of this request is declined.',
     'njdpa': 'I am a resident of New Jersey and a "consumer" under New Jersey\'s P.L.2023, c.266 (N.J.S.A. 56:8-166.4 et seq.), the New Jersey Data Privacy Act. Under N.J.S.A. 56:8-166.10(a)(3) I request that you delete personal data concerning me. Under N.J.S.A. 56:8-166.10(a)(5) I opt out of the processing of my personal data for the purposes of targeted advertising, the sale of personal data, and profiling in furtherance of decisions that produce legal or similarly significant effects concerning me. Under N.J.S.A. 56:8-166.10(a)(1) I also ask you to confirm whether you process my personal data. '
              'N.J.S.A. 56:8-166.7(a) requires you to respond within 45 days of receiving this request, and 56:8-166.7(d) requires that response free of charge. If you decline to act on any part of it, 56:8-166.7(c) requires you to tell me, not later than 45 days after receipt, the justification for declining and how to appeal. Under 56:8-166.7(e) a controller is not required to authenticate an opt-out request, so whatever else you decide, stop selling my personal data and processing it for targeted advertising and profiling now. A controller that obtained my data from a source other than me complies with this deletion request, under 56:8-166.10(b), either by deleting it or by retaining only a record of this request and the minimum data necessary to keep my personal data deleted, and using that record for nothing else. The Act applies to a controller that processes the personal data of at least 25,000 consumers and derives revenue from the sale of personal data (56:8-166.5(b)).',
@@ -289,16 +303,33 @@ LAW_TEXT = {
                 "Under Article 31, delete my data without unjustified delay where it is no longer necessary, where consent was the only legal basis, "
                 "or where my objection prevails, subject to the exceptions in that article. Please explain any reason for retention. "
                 "Under Article 26, please answer free of charge within thirty calendar days of submission or any shorter applicable period.",
+    'th_pdpa': 'I live in Thailand and am a data subject under the Personal Data Protection Act, B.E. 2562 (2019). Under section 32(2) I object to your collection, use or disclosure of my personal data for the purpose of direct marketing, and section 32 paragraph two says you may no longer collect, use or disclose it. I withdraw under section 19 any consent I gave you to process it. Under section 33(2), (3) and paragraph three I request that you erase or destroy my personal data, or make it anonymous, and, where you have made it public, inform other data controllers so that they do the same. Under section 30 I request access to and a copy of the personal data you hold about me, how you obtained it, and disclosure where it was obtained without my consent, within the thirty days that section 30 paragraph four allows. If you reject the access request, section 30 requires you to record the rejection and your reasons. Under section 73 I may complain to the expert committee about a failure to comply.',
     'policy': 'Under your privacy policy and any privacy law that applies where I live, I request that you delete the personal information you hold about me, stop publishing it, and confirm the action taken or the reason it is declined.',
 }
 
-# Where to complain when a broker refuses. Read from each regulator's own pages, November 2026.
+# Austria has its own complaint route. Keep the existing English GDPR wording and reminder interval.
+LAW_NAME['at_gdpr'] = LAW_NAME['gdpr']
+LAW_TEXT['at_gdpr'] = LAW_TEXT['gdpr']
+DEADLINE_DAYS['at_gdpr'] = DEADLINE_DAYS['gdpr']
+
+# Where to complain when a broker refuses. Read from each regulator's own pages.
 REGULATOR = {
+    'cn_pipl': ('the competent personal information protection authority in mainland China',
+                'Keep your request and any refusal. Check which authority handles this activity under Article 65 of the PIPL.'),
+    'mo_pdpa': ('the Personal Data Protection Bureau of Macao (DSPDP)',
+                'Keep the objection and response. Check the complaint routes at https://www.dspdp.gov.mo/en/complaints.html.'),
     'ccpa': ('the California Privacy Protection Agency', 'File at https://cppa.ca.gov/webapplications/complaint (anyone may complain; you do not need to live in California). The Attorney General also takes complaints: https://oag.ca.gov/contact/consumer-complaint-against-business-or-company'),
     'pipeda': ('the Office of the Privacy Commissioner of Canada', 'File at https://www.priv.gc.ca/en/report-a-concern/file-a-formal-privacy-complaint/file-a-complaint-about-a-business/ . They expect you to have tried the company first (you have). Complain within six months of the refusal. If the company is in Alberta or British Columbia and your information never left that province, the province\'s own Act applies instead and its commissioner takes the complaint once you have complained to the company: https://oipc.ab.ca/privacy-correction-complaint/ or https://www.oipc.bc.ca/forms/individuals/complaint-and-request-for-review/'),
     'quebec': ('the Commission d\'accès à l\'information du Québec', 'For a refused or unanswered section 28 or 28.1 request, submit an application for examination of a disagreement (sections 42 and 43) within 30 days of the refusal or deadline using https://www.cai.gouv.qc.ca/uploads/pdfs/CAI_FO_Rev_Examen_Mesentente.pdf and email it with your request and any reply to cai.communications@cai.gouv.qc.ca . To report unlawful data practices generally, use https://plainte.cai.gouv.qc.ca/ .'),
     'uk_gdpr': ('the Information Commission\'s Office (ICO)', 'The ICO asks for a copy of the data protection complaint you made to the company, so first email the company a short message headed "Data protection complaint" that says what it did wrong and what you want; under section 164A of the Data Protection Act 2018 it has 30 days to acknowledge it and must respond without undue delay. Then file at https://ico.org.uk/make-a-complaint/data-protection-complaints/ , ideally within three months of the company\'s response, and attach your original request, your complaint and its replies.'),
     'gdpr': ('your national data protection authority', 'GDPR Article 77 gives you the right to complain to the data protection authority of the country where you live or work. Every authority and its contact details are listed at https://www.edpb.europa.eu/about-edpb/about-edpb/members_en'),
+    'at_gdpr': ('the Österreichische Datenschutzbehörde (DSB)',
+                'Under GDPR Article 77 and section 24 of the Austrian DSG, file in German under your own name. '
+                'Identify the company and its address, explain what happened and when, identify the right involved and ask the DSB to find a violation. '
+                'Attach your request and any reply. File within one year of learning of the event and no later than three years after it happened. '
+                'Complaints are normally free. The DSB can decline cases unrelated to data protection or charge up to EUR 400. '
+                'Use the general complaint form, post or email. See https://dsb.gv.at/eingabe-an-die-dsb/beschwerde for the requirements '
+                'and https://dsb.gv.at/eingabe-an-die-dsb/formulare for the forms.'),
     'es_gdpr': ('the Agencia Española de Protección de Datos (AEPD)', 'GDPR Article 77 gives you the right to lodge a complaint. The AEPD says you can complain about a rights request if you asked the company first and its reply was unsatisfactory or it missed the deadline. Include your request and any reply. File online at https://sedeaepd.gob.es/sede-electronica/home or read the AEPD guidance at https://www.aepd.es/preguntas-frecuentes/13-reclamaciones-ante-aepd-y-ante-otros-organismos-competentes/FAQ-1303-puedo-interponer-una-reclamacion-respecto-al-ejercicio-de-los-derechos-de-proteccion-de-datos'),
     'lgpd': ('the Agência Nacional de Proteção de Dados (ANPD)', 'Read https://www.gov.br/anpd/pt-br/canais_atendimento/cidadao-titular-de-dados/denuncia-peticao-de-titular-referente-lgpd . A petition has to name you and include proof that you asked the company first; your letter is that proof. It is filed with a gov.br login. The ANPD says it usually does not reply to each person.'),
     'au_privacy': ('the Office of the Australian Information Commissioner (OAIC)', 'Complain to the company first (your letter is that complaint) and give it 30 days to respond. Then lodge a written complaint at https://www.oaic.gov.au/privacy/privacy-complaints/lodge-a-privacy-complaint-with-us . Name the company, say what happened and when, attach your request and their replies, and say what outcome you want. If the online form does not work, email the downloadable form to oaicintake@oaic.gov.au .'),
@@ -363,10 +394,21 @@ REGULATOR = {
                  "Article 51 gives you fifteen business days from communication of a reply to complain. Do not wait for another reply. "
                  "If the response period expired without an answer, you can complain at any time. Provide the request, proof of submission, "
                  "any reply and the provisions you believe were breached. Article 26 bars the administrative route if you chose habeas data."),
+    'th_pdpa': ('the Office of the Personal Data Protection Committee (PDPC)', 'Section 73 lets you complain that a controller or processor has breached the Act or a notification made under it. File online at https://complaint.pdpc.or.th , in person, or by post; take the current address from https://www.pdpc.or.th/contact-us/ . Send your request, proof that it was delivered and any reply. An official checks the complaint within 15 days and passes it to an expert committee, which can order the controller to act and impose an administrative fine. Sections 77 and 78 also provide compensation and punitive damages of up to twice that amount.'),
     'policy': ('', 'This tool has no complaint route configured for this location.'),
 }
 
 NOTICE_DAYS = 7
+
+
+def covers(place, entry, key=''):
+    """An EU-wide listing includes each EU setup choice. A country-only listing stays local."""
+    if place in regions.PLACES:
+        return regions.matches(place, key, entry)
+    if key.startswith('step-') or entry.get('regional'):
+        return False
+    only = entry.get('only', PLACES)
+    return place in only or (place in ('spain', 'austria') and 'eu' in only)
 
 
 def applicable(law):

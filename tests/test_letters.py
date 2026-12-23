@@ -23,7 +23,7 @@ class LetterTests(FdbCase):
                  'uk': 'UK General Data Protection Regulation', 'brazil': 'Law No. 13,709/2018', 'australia': 'Australian Privacy Principle 7.6', 'new_zealand': 'Privacy Act 2020',
                  'switzerland': 'Article 30 paragraph 2 letter b', 'mexico': 'Article 24 of Mexico', 'south_africa': 'section 11(3)(b)', 'japan': 'Article 27, paragraph (2)',
                  'chile': 'Law No. 19.628', 'argentina': 'Law No. 25,326', 'colombia': 'Law 1581 of 2012', 'ecuador': 'Organic Law on Personal Data Protection',
-                 'peru': 'Law No. 29733', 'uruguay': 'Law No. 18,331', 'israel': 'section 17F(b)', 'india': 'your privacy policy', 'turkey': '6698 sayılı', 'other': 'your privacy policy'}
+                 'peru': 'Law No. 29733', 'uruguay': 'Law No. 18,331', 'israel': 'section 17F(b)', 'india': 'your privacy policy', 'bhutan': 'your privacy policy', 'thailand': 'section 33(2)', 'turkey': '6698 sayılı', 'other': 'your privacy policy'}
         for place, cite in cites.items():
             state = {'profile': None, 'brokers': {}, 'requests': {}}
             person.set_profile(state, 'Avery Exampleton', 'avery@example.com', 'Sampleville', 'CA', 'USA', place)
@@ -269,6 +269,34 @@ class LetterTests(FdbCase):
         for words in ('13 May 2027', 'section 13(3)', 'rule 14(3)', 'ninety days', 'Data Protection Board of India', 'dpbi.gov.in'):
             self.assertIn(words, advice)
 
+    def test_nepal_uses_a_policy_request_and_claims_no_statutory_erasure_right(self):
+        self.assertEqual(laws.PLACES['nepal'], ('Nepal', 'policy'))
+        request = self.sent_request('nepal')
+        self.assertIn('Under your privacy policy and any privacy law that applies where I live', request['body'])
+        self.assertNotIn('Individual Privacy Act', request['body'])
+        self.assertNotIn('section 12', request['body'])
+        self.assertEqual(laws.REGULATOR['policy'][0], '')
+
+    def test_bhutan_uses_a_policy_request_and_claims_no_general_statutory_erasure_right(self):
+        self.assertEqual(laws.PLACES['bhutan'], ('Bhutan', 'policy'))
+        request = self.sent_request('bhutan')
+        self.assertIn('Under your privacy policy and any privacy law that applies where I live', request['body'])
+        self.assertNotIn('Information, Communications and Media Act', request['body'])
+        self.assertNotIn('National Data Governance Framework', request['body'])
+        self.assertEqual(laws.REGULATOR['policy'][0], '')
+
+    def test_thailand_quotes_the_pdpa_and_the_expert_committee(self):
+        self.assertEqual(laws.PLACES['thailand'], ('Thailand', 'th_pdpa'))
+        request = self.sent_request('thailand')
+        for words in ('Personal Data Protection Act, B.E. 2562 (2019)', 'section 32(2)', 'direct marketing', 'section 33(2)', 'section 30', 'thirty days', 'section 73'):
+            self.assertIn(words, request['body'])
+        self.assertIn('where you have made it public, inform other data controllers', request['body'], 'section 33 paragraph three reaches published data only')
+        self.assertEqual(laws.DEADLINE_DAYS['th_pdpa'], 30)
+        officer, advice = laws.REGULATOR['th_pdpa']
+        self.assertIn('PDPC', officer)
+        for words in ('https://complaint.pdpc.or.th', 'pdpc.or.th/contact-us/', 'expert committee', 'Section 73'):
+            self.assertIn(words, officer + advice)
+
     def test_asia_pacific_requests_use_the_local_rights_and_complaint_routes(self):
         cases = [
             ('south_korea', ('Article 35', 'Article 36(1)', 'erase it', 'recover or revive', 'specified as an item to be collected', 'Article 37(1)', 'withdraw', 'without delay', 'exception'), 'KISA', 'pipc.go.kr'),
@@ -278,6 +306,7 @@ class LetterTests(FdbCase):
         ]
         for place, phrases, contact, site in cases:
             with self.subTest(place=place):
+                self.state['requests'].clear()  # two locations can share the same reviewed broker
                 request = self.sent_request(place)
                 law = request['law']
                 form = templates.form_text(self.state['profile'], law, request['ref'])
@@ -323,6 +352,28 @@ class LetterTests(FdbCase):
         self.assertIn('Agencia Española de Protección de Datos', notice['body'])
         self.assertIn('sedeaepd.gob.es/sede-electronica/home', laws.REGULATOR['es_gdpr'][1])
         self.assertIn('aepd.es/preguntas-frecuentes/', laws.REGULATOR['es_gdpr'][1])
+
+    def test_austria_keeps_the_gdpr_letter_and_names_the_dsb(self):
+        request = self.sent_request('austria')
+        self.assertEqual(request['law'], 'at_gdpr')
+        self.assertIn(laws.LAW_TEXT['gdpr'], request['body'])
+        self.assertIn(laws.LAW_TEXT['gdpr'], templates.form_text(self.state['profile'], request['law'], request['ref']))
+        self.assertEqual(laws.DEADLINE_DAYS['at_gdpr'], 30)
+        steps = ' '.join(person.more(self.state))
+        for words in ('Robinsonliste', 'https://www.wko.at/robinsonliste', 'personally addressed', 'based in Austria', 'unaddressed', 'shares'):
+            self.assertIn(words, steps)
+        self.assertNotIn('Lista Robinson', steps)
+        ref = request['ref']
+        for _ in range(2):
+            answer = replies.read_reply(self.state, ref, 'Your request has been denied.')['answer']
+            tracker.mark_sent(self.state, [ref])
+        self.assertIn('Österreichische Datenschutzbehörde', answer['body'])
+        request['notice_due'] = 1
+        complaint, = tracker.chase(self.state)['complaints']
+        self.assertIn('DSB', complaint['regulator'])
+        for words in ('in German', 'your own name', 'your request and any reply', 'one year', 'three years', 'https://dsb.gv.at/'):
+            self.assertIn(words, complaint['how'])
+        self.assertEqual(self.state['mail'], [])
 
     def test_western_balkans_ukraine_and_moldova_requests(self):
         cases = [

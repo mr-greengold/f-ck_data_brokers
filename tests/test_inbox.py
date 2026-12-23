@@ -78,6 +78,41 @@ class InboxTests(FdbCase):
 
         return Mailbox, calls
 
+    def test_a_short_answer_to_the_original_subject_from_issue_199(self):
+        self.person()
+        first, second = tracker.prepare(self.state, 2)
+        tracker.mark_sent(self.state, [first['ref'], second['ref']])
+        for request, body, outcome in (
+            (first, 'We do not have an Avery Exampleton in our database.', 'no_record'),
+            (second, self.state['brokers'][second['broker']]['name'] + ' has processed your data deletion request.', 'done'),
+        ):
+            broker = self.state['brokers'][request['broker']]
+            raw = self.raw_mail(broker['email'], 'Re: ' + request['subject'], 'Thank you for contacting us.\n\n' + body)
+            result = inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(),
+                                          request['ref'], 'domain', raw)
+            self.assertEqual((result['kind'], request['state']), (outcome, outcome))
+
+    def test_identity_form_needs_a_matching_sender_and_request(self):
+        request = self.sent_request()
+        ref = request['ref']
+        sender = self.state['brokers'][request['broker']]['email']
+        subject = 'Re: ' + request['subject']
+        body = ('You can verify your identity by filling out the form located at https://broker1.example.com/removal/. '
+                'We will respond pursuant to applicable law.')
+
+        def read(address, title):
+            raw = self.raw_mail(address, title, body, headers={'Auto-Submitted': 'auto-generated'})
+            return inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'domain', raw)
+
+        self.assertEqual(read('privacy@unrelated.example.com', subject)['kind'], 'stranger')
+        self.assertEqual(read(sender, 'Verify your identity')['kind'], 'unconfirmed')
+        self.assertEqual(request['state'], 'sent')
+        result = read(sender, subject)
+        self.assertEqual((result['kind'], request['state'], result['answer']), ('use_form', 'form', None))
+        self.assertEqual(request['form_url'], 'https://broker1.example.com/removal/')
+        self.assertIn('noid ' + ref, result['meaning'])
+        self.assertFalse(self.state['mail'])
+
     def test_replies_a_mail_rule_filed_in_another_folder_are_read_and_a_missing_folder_is_named(self):
         request = self.sent_request('california')
         broker = self.state['brokers'][request['broker']]
@@ -585,6 +620,55 @@ class InboxTests(FdbCase):
         self.assertEqual([item['kind'] for item in found], ['stranger', 'stranger', 'done'], 'only the broker\'s own address, inside <...>, is the broker')
         self.assertIn('thief@collector.example.net', found[0]['meaning'], 'the person is told who really wrote')
         self.assertEqual(request['state'], 'done')
+
+    def test_a_reply_from_a_brokers_subdomain_or_site_domain_is_theirs(self):
+        # Issue 199: a reply from a subdomain of the broker's mail domain, or from a site named in its record, was set
+        # aside by sender domain. A lookalike that is not under either domain is still a stranger.
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.com', 'Sampleville', 'CA', 'USA', 'california')
+        self.state['brokers']['b-1'] = {'name': 'Subdomain Broker', 'email': 'privacy@broker1.example.com', 'website': 'https://broker1.example.com'}
+        self.state['brokers']['b-2'] = {'name': 'Site Domain Broker', 'email': 'legal@newname.example', 'website': 'https://www.oldname.example; https://www.othersite.example'}
+        # A request platform or form host named in the record is not the broker's own, even on a subdomain.
+        self.assertEqual(inbound.own_domains({'email': 'privacy@broker.example',
+                                              'website': 'https://broker.example; https://privacyportal.onetrust.com'}),
+                         {'broker.example'})
+        for hosted in ('https://broker.privacy.saymine.io/broker', 'https://app.termly.io/policy-viewer/policy.html', 'https://broker.slack.com/archives/1', 'https://portal.usepylon.com/broker/forms/privacy'):
+            self.assertEqual(inbound.own_domains({'email': 'privacy@broker.example', 'rights_url': hosted}), {'broker.example'}, hosted)
+        made = {request['broker']: request for request in tracker.prepare(self.state, 2)}
+        tracker.mark_sent(self.state, [request['ref'] for request in made.values()])
+        first, second = made['b-1'], made['b-2']
+        body = 'We do not hold any personal information about you.'
+        box = {
+            first['ref']: {
+                b'1': self.raw_mail('privacy@mg.broker1.example.com', 'Your privacy request', body, '<sub-domain@example.com>'),
+                b'2': self.raw_mail('privacy@mg.broker1.example.com', 'Re: ' + first['subject'], body, '<sub-ref@example.com>'),
+            },
+            second['ref']: {
+                b'3': self.raw_mail('dataprotection@oldname.example', 'Your privacy request', body, '<site-domain@example.com>'),
+                b'4': self.raw_mail('privacy@oldname.example.evil.example', 'Re: ' + second['subject'], body, '<lookalike@example.com>'),
+                b'5': self.raw_mail('dataprotection@oldname.example', 'Re: ' + second['subject'], body, '<site-ref@example.com>'),
+                b'6': self.raw_mail('privacy@othersite.example', 'Your privacy request', body, '<other-site@example.com>'),
+            },
+        }
+        Mailbox, _ = self.imap_server(box)
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        found = inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        self.assertEqual([(item['ref'], item['kind']) for item in found],
+                         [(first['ref'], 'unconfirmed'), (first['ref'], 'no_record'),
+                          (second['ref'], 'unconfirmed'), (second['ref'], 'stranger'), (second['ref'], 'no_record'),
+                          (second['ref'], 'unconfirmed')])
+        self.assertEqual((first['state'], second['state']), ('no_record', 'no_record'))
+
+    def test_mail_at_a_domain_goes_to_the_broker_that_takes_its_mail_there(self):
+        # Another entry naming that domain only as its website must not make the match ambiguous.
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.com', 'Sampleville', 'CA', 'USA', 'california')
+        self.state['brokers']['b-1'] = {'name': 'Parent Broker', 'email': 'privacy@parent.example', 'website': 'https://child.example'}
+        self.state['brokers']['b-2'] = {'name': 'Child Broker', 'email': 'privacy@child.example', 'website': 'https://child.example'}
+        made = {request['broker']: request for request in tracker.prepare(self.state, 2)}
+        tracker.mark_sent(self.state, [request['ref'] for request in made.values()])
+        Mailbox, _ = self.imap_server({made['b-2']['ref']: {b'1': self.raw_mail('legal@child.example', 'Your privacy request', 'We hold nothing.', '<child@example.com>')}})
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        found = inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        self.assertEqual([(item['ref'], item['kind']) for item in found], [(made['b-2']['ref'], 'unconfirmed')])
 
     def test_a_bounce_is_believed_only_from_your_provider_the_broker_or_with_the_letters_id(self):
         """Anyone can write "mailer-daemon" in front of their own domain, and a bounce closes a request. So a bounce is

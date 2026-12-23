@@ -10,7 +10,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import VERSION, addresses, cloudmail, errors, formcheck, inbound, laws, mailsettings, outbound, pages, person, prompts, records, registry, replies, roster, storage, telecom, tracker
+from . import VERSION, addresses, batch, cloudmail, coverage, errors, formcheck, inbound, laws, mailsettings, outbound, pages, person, prompts, records, regions, registry, replies, roster, storage, telecom, tracker
 
 
 def pick_place(default):
@@ -23,6 +23,8 @@ def pick_place(default):
         answer = prompts.ask('Pick a number', str(keys.index(default) + 1 if default in keys else len(keys))).lower()
         if answer in ('/back', '/forward'):
             return answer
+        if regions.alias(answer):
+            return regions.alias(answer)
         number = prompts.menu_number(answer, len(keys))
         if number:
             return keys[number - 1]
@@ -112,6 +114,10 @@ def do_setup(state, mail=None, remember=False):
              else '\nLetters give brokers only ' + ', '.join(known) + ' to find you by, and are sent from ' + saved['email'] + ', which they are asked not to add to your records.' if saved.get('reply_only')
              else ('\nLetters will list both email addresses so brokers can find either one.' if len(known) == 2 else '\nLetters will list all ' + str(len(known)) + ' email addresses so brokers can find any of them.') * ('email2' in saved)))
     rewritten = tracker.redraft(state)
+    if saved['place'] in regions.PLACES:
+        print('\n' + regions.TIP)
+    else:
+        print('Use "optout-all --preview" to see brokers with evidence for your location and "optout-all" to review them together.')
     if rewritten:
         print(str(len(rewritten)) + ' letter' + 's' * (len(rewritten) != 1) + ' not sent yet now carry these details.')
     if old['place'] == 'california':
@@ -130,8 +136,8 @@ def do_import(state):
 
 BROKER_REGIONS = {
     'Africa': {'south_africa'},
-    'Asia': {'india', 'israel', 'japan', 'turkey', 'south_korea', 'singapore', 'hong_kong', 'taiwan', 'philippines'},  # Türkiye with Israel under Western Asia, as the UN M49 regions place them
-    'Europe': {'eu', 'spain', 'uk', 'switzerland', 'albania', 'bosnia_herzegovina', 'kosovo', 'montenegro', 'north_macedonia', 'serbia', 'ukraine', 'moldova'},
+    'Asia': {'india', 'nepal', 'bhutan', 'israel', 'japan', 'turkey', 'south_korea', 'singapore', 'hong_kong', 'taiwan', 'thailand', 'china', 'macao', 'philippines'},  # Türkiye with Israel under Western Asia, as the UN M49 regions place them
+    'Europe': {'eu', 'spain', 'austria', 'uk', 'switzerland', 'albania', 'bosnia_herzegovina', 'kosovo', 'montenegro', 'north_macedonia', 'serbia', 'ukraine', 'moldova'},
     'North America': {*laws.US_PLACES, 'quebec', 'canada_other', 'mexico', 'costa_rica', 'el_salvador', 'nicaragua', 'panama', 'dominican_republic', 'jamaica', 'barbados', 'bahamas',
                       'belize', 'guatemala', 'honduras', 'trinidad_tobago'},
     'Oceania': {'australia', 'new_zealand'},
@@ -159,8 +165,8 @@ def browse_brokers(state):
     roster.load_brokers(state)
     known_places = set().union(*BROKER_REGIONS.values())
     matches = []
-    for key, broker in state['brokers'].items():
-        if key.startswith(('app-', 'tel-')) or broker.get('same_as'):
+    for key, broker in regions.available(state).items():
+        if key.startswith(('app-', 'tel-')) or broker.get('same_as') or broker.get('left_out'):
             continue
         places = set(broker.get('only') or ())
         if (label == 'All brokers' or places.intersection(BROKER_REGIONS.get(label, ()))
@@ -175,12 +181,28 @@ def browse_brokers(state):
 
 
 def forms_hint(state):
-    count = sum(records.form_waiting(r) for r in state['requests'].values())
+    count = len(records.forms_waiting(state))
     if count:
         print('Forms waiting for you: ' + str(count) + '. Run "forms --limit 0" to see them. After submitting each one, run "sent REF" with its reference.')
 
 
-def do_letters(state, limit=20, match=None, everything=False):
+def do_control(state, name):
+    """Open a fixed, reviewed destination only after an exact interactive choice."""
+    import webbrowser
+    profile = person.need_profile(state)
+    choice = str(name or '').strip().lower()
+    rows = [b for b in regions.manual(profile['place'], choice) if regions.exact(b, choice)]
+    if not regions.consistent(profile) or len(rows) != 1:
+        raise errors.Oops('No matching local control. Run find to see the options for your location.')
+    row, = rows
+    print(row['name'] + '  ' + row['rights_url'])
+    print(row['instructions']['en'] + ' ' + row['instructions']['zh-Hans' if profile['place'] == 'china' else 'zh-Hant'])
+    if not webbrowser.open_new_tab(row['rights_url']):
+        print('Open the link above in the affected browser.')
+    print('Check the result on the official service. No request was marked sent or completed.')
+
+
+def do_letters(state, limit=20, match=None, everything=False, my_number=False, registered=False):
     if person.need_profile(state) and not state['brokers']:  # no list yet (the region menu can be left without one): get it now
         print('\nGetting the list of data brokers first...')
         roster.load_brokers(state)
@@ -199,27 +221,42 @@ def do_letters(state, limit=20, match=None, everything=False):
         declined = True
         return False
 
-    made = tracker.prepare(state, limit, match, everything=everything, confirm=confirm)
+    def ask_number(broker):
+        print('Only for ' + broker['name'] + '. Your number will appear in the local draft and request history. '
+              'Use your own number only. Do not enter a code or send proof by email.')
+        prefix = '+852' if state['profile']['place'] == 'hong_kong' else '+886'
+        return prompts.read_prompt('Your number including ' + prefix + ' (hidden): ', secret=True)
+
+    made = tracker.prepare(state, limit, match, everything=everything, confirm=confirm,
+                           my_number=ask_number if my_number else None, registered=registered)
     if declined:
         print('\nNothing was written. Look the companies up with "find", skip any you do not want, then run "letters" again.')
         return
     for name in telecom.not_yours(state, match):
         print('\n' + name + ' is a phone company. It is written to only once you say it is yours, with the number you have with it: telecom "' + name + '"')
-    if everything and made:
+    if everything and made and not regions.region(state['profile']):
         print('\nYou asked for everything. A platform that gets one of these letters is asked to close your account and delete all of it. Download your data first: run "apps".')
     if not made:
         scope = ' for this filter' if match else ''
         print('\nNo new letters to write' + scope + '. Run "list" to see existing requests or "forms" for brokers without email.')
         forms_hint(state)
+        if regions.region(state['profile']):
+            print(regions.TIP)
         want = str(match or '').strip().lower()
-        if want and roster.apps_avoided(state):
+        if want and roster.apps_avoided(state) and not regions.region(state['profile']):
             skipped_apps = [b['name'] for k, b in sorted(state['brokers'].items(), key=lambda item: item[1]['name'].lower())
                             if roster.is_app(k) and not b.get('same_as') and b.get('email') and want in b['name'].lower()]
             if skipped_apps:
                 print('Skipped app-* platform' + 's' * (len(skipped_apps) != 1) + ' (app-* platforms are turned off; run "apps on" to allow named ones): '
                       + ', '.join(skipped_apps[:5]) + (' ... and ' + str(len(skipped_apps) - 5) + ' more' if len(skipped_apps) > 5 else '') + '.')
         return
-    if state['profile'].get('reply_only'):
+    if regions.region(state['profile']):
+        print('\nReview both languages and the details included before sending.')
+        for request in made:
+            broker = state['brokers'][request['broker']]
+            if broker['mode'] == 'named':
+                print('  ' + broker['instructions']['en'] + ' ' + broker['rights_url'])
+    elif state['profile'].get('reply_only'):
         print('\nEach letter lists your name, lookup addresses and any location details you supplied.')
     else:
         print('\nEach letter includes your name and email address, plus any second email, locality, region and country or territory you supplied.')
@@ -243,18 +280,27 @@ def do_letters(state, limit=20, match=None, everything=False):
     print('\nTip: a separate free address just for this keeps their replies out of your real inbox.')
 
 
-def do_forms(state, limit=10, match=''):
-    tracker.prepare_forms(state, limit, match)
-    waiting = [r for r in state['requests'].values() if records.form_waiting(r)]
+def do_forms(state, limit=10, match='', registered=False):
+    if match and any(regions.exact(row, match.strip().lower()) for row in regions.manual(person.need_profile(state)['place'], match)):
+        return do_find(state, match)
+    tracker.prepare_forms(state, limit, match, registered)
+    waiting = records.forms_waiting(state)
     if not waiting:
+        if regions.region(state['profile']):
+            print(regions.TIP)
+            return
         print('\nNo form-only brokers' + (' matching "' + match + '"' if match else '') + ' waiting. Either you did them all, or run "brokers" first.')
         want = str(match or '').strip().lower()
-        if want and roster.apps_avoided(state):
+        if want and roster.apps_avoided(state) and not regions.region(state['profile']):
             skipped_apps = [b['name'] for k, b in sorted(state['brokers'].items(), key=lambda item: item[1]['name'].lower())
                             if roster.is_app(k) and not b.get('same_as') and not b.get('email') and addresses.form_url(b) and want in b['name'].lower()]
             if skipped_apps:
                 print('Skipped app-* platform' + 's' * (len(skipped_apps) != 1) + ' (app-* platforms are turned off; run "apps on" to allow named ones): '
                       + ', '.join(skipped_apps[:5]) + (' ... and ' + str(len(skipped_apps) - 5) + ' more' if len(skipped_apps) > 5 else '') + '.')
+        return
+    if regions.region(state['profile']):
+        print('\nOpen the local form sheets and follow the provider instructions:\n  ' + pages.write_forms_page(state))
+        print('Enter private verification details only on the provider site. Run "sent REF" only after submitting each request.')
         return
     print('\n' + str(len(waiting)) + (' broker insists' if len(waiting) == 1 else ' brokers insist') + ' on their own form. Of course they do.')
     print('Open this page. It has each form and your details ready to paste:\n  ' + pages.write_forms_page(state))
@@ -267,8 +313,141 @@ def mail_password(profile, protocol):
     return mailsettings.password(profile, protocol) or prompts.read_prompt('App password for ' + profile['email'] + ' (not saved): ', secret=True)
 
 
-def do_send(state, limit=20):
+def deliver(state, limit, allow_new, *, first_refs=None):
+    """Use the configured mailbox after the caller has reviewed the exact scope."""
     profile = person.need_profile(state)
+    scope = {} if first_refs is None else {'first_refs': first_refs}
+    if mailsettings.load(profile).get('transport') in cloudmail.PROVIDERS:
+        return tracker.send_all(state, limit, interactive=True, first_letters=allow_new, **scope)
+    if not outbound.smtp_host(profile):
+        host = prompts.ask('Sending (SMTP) server (host or host:port) for ' + addresses.email_domain(profile['email'])
+                           + ', from your provider\'s help pages (Enter if you do not know it)')
+        if host:  # never guessed, kept for this run only
+            mailsettings.endpoint(profile, 'SMTP', env={**os.environ, 'FDB_SMTP_HOST': host})
+            os.environ['FDB_SMTP_HOST'] = host
+    outbound.check_sign_in(profile)
+    password = mail_password(profile, 'SMTP') if outbound.smtp_host(profile) else None
+    if first_refs is not None and not password:
+        raise errors.Oops('Your drafts are saved. Run "optout-all" again when you have your mailbox details.')
+    return tracker.send_all(state, limit, password, first_letters=allow_new, **scope)
+
+
+def review_all(review, preview=False):
+    title = laws.PLACES[review['place']][0]
+    if review['place'] not in regions.PLACES:
+        market = coverage.label(review['market'])
+        if market != title:
+            title += ' / ' + market
+    print('\n' + title + ' - one-time regional opt-out')
+    print('Coverage describes the market, not a match to your record. Use --preview to see sources.')
+    print('First emails, including work contacts (' + str(len(review['letters'])) + ')')
+    for item in review['letters']:
+        note = ' (needs your own number)' if item['number_required'] else ' (saved draft)' if item['ref'] else ''
+        if item['includes_number']:
+            note = ' (saved draft with your number)'
+        print('  ' + item['name'] + ' <' + item['to'] + '>' + note)
+        if preview:
+            print('    ' + item['proof'] + '  ' + item['evidence'])
+    print('Forms you submit yourself (' + str(len(review['forms'])) + ')')
+    for item in review['forms']:
+        print('  ' + item['name'] + (' (already waiting)' if item['ref'] else ''))
+        if preview:
+            print('    ' + item['proof'] + '  ' + item['evidence'])
+    for key, label in [('controls', 'Browser or phone steps you complete yourself'),
+                       ('skipped', 'Skipped by you'), ('unchanged', 'Already handled or unavailable')]:
+        if review[key]:
+            names = [row['name'] for row in review[key]] if key == 'controls' else review[key]
+            print(label + ': ' + ', '.join(names))
+    if len(review['letters']) > 100:
+        print('Large batch. Your mailbox may have a daily limit. You can resume with "optout-all".')
+    if review['letters']:
+        print(tracker.LETTERS_WARNING + ' To exclude a broker, cancel and run "skip NAME" after setup.')
+
+
+def do_optout_all(state, preview=False):
+    fresh = not state.get('profile')
+    if fresh:
+        residence = prompts.ask('Where do you live? Enter your country, US state, Quebec or setup location (list for options)')
+        if residence.lower() == 'list':
+            residence = pick_place('')
+        if coverage.plain(residence) in ('us', 'usa', 'unitedstates', 'unitedstatesofamerica'):
+            state_code = coverage.state_code(prompts.ask('Which US state or DC?'))
+            if not state_code:
+                raise errors.Oops(coverage.CHECK)
+            residence = 'US-' + state_code
+        elif coverage.plain(residence) in ('ca', 'can', 'canada'):
+            quebec = prompts.ask('Do you live in Quebec? (y/n)').lower()
+            if quebec not in ('yes', 'y', 'no', 'n'):
+                raise errors.Oops(coverage.CHECK)
+            residence = 'quebec' if quebec.startswith('y') else 'canada_other'
+        state['profile'] = coverage.choice(residence)
+    profile = state['profile']
+    place = profile['place']
+    if place in ('eu', 'other') and not (profile.get('country') or profile.get('batch_country')):
+        country = prompts.ask('Country for local coverage' + (' (Enter for EEA-wide lists only)' if place == 'eu' else ''))
+        if country:
+            code = coverage.country_names().get(coverage.plain(country))
+            if not code:
+                raise errors.Oops(coverage.CHECK)
+            profile['batch_country'] = code
+    if place == 'us_other' and not (profile.get('region') or profile.get('batch_state')):
+        state_name = prompts.ask('US state for local directories (Enter for nationwide lists only)')
+        if state_name:
+            if not coverage.state_code(state_name):
+                raise errors.Oops(coverage.CHECK)
+            profile['batch_state'] = coverage.state_code(state_name)
+    review = batch.plan(state)
+    review_all(review, preview)
+    if preview:
+        print('Preview only. Nothing saved or sent.')
+        return
+    if not review['letters'] and not any(not item['ref'] for item in review['forms']):
+        print('No new requests or unsent first letters.')
+        if not fresh:
+            print('Remaining steps: ' + pages.write_forms_page(state, place not in regions.PLACES))
+        return
+    if review['letters']:
+        answer = prompts.ask('S to send these emails and prepare forms, D for drafts and forms only, Enter to cancel').lower()
+        send = answer in ('s', 'send')
+        proceed = send or answer in ('d', 'draft', 'drafts')
+    else:
+        send = False
+        proceed = prompts.ask('Prepare the form sheets? (y/N)').lower() in ('y', 'yes')
+    if not proceed:
+        print('Cancelled. Nothing saved or sent.')
+        return
+    if fresh:
+        person.set_profile(state, prompts.ask('Full name'), prompts.ask('Email address'), '', '', '', place)
+        state['profile'].update(profile)
+    number = ''
+    for item in review['letters']:
+        if item['number_required']:
+            prefix = '+852' if review['place'] == 'hong_kong' else '+886'
+            raw = prompts.read_prompt('Your own ' + prefix + ' number for ' + item['name'] +
+                                      ' only, saved in that request (Enter to skip it): ', secret=True).strip()
+            if raw:
+                try:
+                    number = regions.own_number(review['place'], raw)
+                except errors.Oops as problem:
+                    print(problem)
+    result = batch.prepare(state, review, number)
+    if result['deferred']:
+        print('Left out for now: ' + ', '.join(result['deferred']))
+    print('Open for the remaining steps: ' + result['forms_page'])
+    print('Submit each form yourself, then run "sent REF" for that form. No site was opened.')
+    refs = result['first_refs']
+    if not refs:
+        print('No email to send.')
+    elif send:
+        print('Drafts saved before sending: ' + result['send_page'])
+        done = deliver(state, len(refs), True, first_refs=set(refs))
+        print('Email results: ' + ', '.join(done))
+    else:
+        print('Drafts saved. Nothing sent. Run "optout-all" again to send these together.\n  ' + result['send_page'])
+
+
+def do_send(state, limit=20):
+    person.need_profile(state)
     queue = tracker.send_queue(state, limit)
     allow_new = not tracker.needs_letters_warning(state)
     declined_new, held_new = False, False
@@ -284,17 +463,8 @@ def do_send(state, limit=20):
             held_new = True
     if not queue or (not allow_new and not any(item['label'] != 'request' for item in queue)):
         done = []
-    elif mailsettings.load(profile).get('transport') in cloudmail.PROVIDERS:
-        done = tracker.send_all(state, limit, interactive=True, first_letters=allow_new)
     else:
-        if not outbound.smtp_host(person.need_profile(state)):  # a provider it does not know (issue #44): ask, the way it asks for the password
-            host = prompts.ask('Sending (SMTP) server (host or host:port) for ' + addresses.email_domain(state['profile']['email']) + ', from your provider\'s help pages (Enter if you do not know it)')
-            if host:  # never guessed; kept for this run only, so "inbox" in the same session finds it too
-                mailsettings.endpoint(state['profile'], 'SMTP', env={**os.environ, 'FDB_SMTP_HOST': host})
-                os.environ['FDB_SMTP_HOST'] = host
-        outbound.check_sign_in(state['profile'])
-        password = mail_password(state['profile'], 'SMTP') if outbound.smtp_host(state['profile']) else None
-        done = tracker.send_all(state, limit, password, first_letters=allow_new)
+        done = deliver(state, limit, allow_new)
     if done:
         print('Sent: ' + ', '.join(done) + '\nThe clock is running. They hate that.')
     elif declined_new:
@@ -316,7 +486,7 @@ def do_send(state, limit=20):
 def send_menu(state):
     """The menu's send step. The free way is the send page's buttons, and the menu had no way to say they were used: a
     letter sent from the page stayed a draft, nothing chased it, and the broker's reply to it was refused (issue #96)."""
-    if records.unsent(state) or any(records.form_waiting(r) for r in state['requests'].values()):
+    if records.unsent(state) or records.forms_waiting(state):
         question = ('Did you already send letters or submit forms yourself?' if state.get('simplelogin') else
                     'Did you send them yourself, with the buttons on your send page or forms page?')
         if prompts.ask('\n' + question + ' (y/N)').lower() in ('y', 'yes'):
@@ -563,14 +733,32 @@ def do_update_list(args):
     return 0
 
 
-def do_find(state, text):
-    found = roster.find_brokers(state, text)
+def do_find(state, text, registered=False):
+    found = roster.find_brokers(state, text, registered=registered)
     shown = tracker.request_states(state)
+    # Self-service links never receive saved identity details.
+    lang = 'zh-Hans' if (state.get('profile') or {}).get('place') == 'china' else 'zh-Hant'
+
+    def guidance(b):
+        note = b['instructions']
+        return ('      ' + regions.action(b) + '\n      ' + note['en'] + ' ' + note[lang] + '\n'
+                '      Coverage: ' + b['evidence'] + ' (checked ' + b['checked'] + ')\n'
+                '      Request: ' + b['rights_url'] + '\n'
+                + ('      Instructions: ' + b['contact_source'] + '\n' if b['rights_url'] != b['contact_source'] else ''))
+
+    def label(b):
+        return b['name'] + (' (' + b['alias'] + ')' if b.get('alias') else '')
+
     # Issue 115: each letter's reference under its company, for a reply whose subject line lost it.
-    print(''.join('  ' + broker['name'] + '  <' + (broker['email'] or 'no email, form only') + '>  ' + broker['status'] + '\n'
+    print(''.join('  ' + label(broker) + '  <' + (broker['email'] or 'no email, form only') + '>  ' + broker['status'] + ('  (registered)' if broker['registered'] else '') + '\n'
+                  + (guidance(broker) if broker.get('evidence') else '')
                   + ''.join('      ' + '  '.join(part for part in (r['ref'], 'sent ' + r['sent'] if r['sent'] else '', shown[r['ref']], 'their number ' + r['theirs'] if r['theirs'] else '') if part) + '\n' for r in broker['requests'])
                   for broker in found['brokers'])
           + str(found['matching']) + ' brokers match.' + (' Showing the first 50.' if found['matching'] > 50 else ''))
+    if found.get('self_service'):
+        print('\nSelf-service only. No drafts, automatic submissions or follow-ups.')
+        for row in found['self_service']:
+            print('  ' + label(row) + '\n' + guidance(row), end='')
 
 
 def do_list(state, text='', page=1, hide=False, theirs=None, html=False):
@@ -609,6 +797,21 @@ def do_business(state, switch=None):
     done = roster.business(state, {'on': True, 'off': False}.get(switch))
     print(str(done['companies']) + ' companies on your list sell work contacts. They are ' + ('written to: the next "letters" or "auto" includes them.' if done['written_to'] else 'not written to.')
           + ('' if switch else ' Run "business on" or "business off" to change it.'))
+
+
+def do_registered(state, switch=None):
+    """Write to every broker, or only to those on a government registry. From the menu (no switch given) it explains and asks."""
+    if switch is None:
+        now = roster.registered(state)
+        print('\n' + now['what'] + '\n\nRight now you write to ' + ('registered brokers only.' if now['registered_only'] else 'all of them.'))
+        switch = {'y': 'on', 'n': 'off'}.get(prompts.ask('Write only to registered brokers? (y/n, Enter to leave it as it is)').lower()[:1], '')
+    done = roster.registered(state, {'on': True, 'off': False}.get(switch))
+    print((str(done['registered']) + ' of the ' + str(done['brokers']) + ' companies on your list are on a government registry.' if done['brokers']
+           else 'You have no broker list yet. Run "brokers" to download it.') + ' You write to '
+          + ('registered brokers only. Name any other one in full to write to it too.' if done['registered_only'] else 'all of them.')
+          + ('' if switch else ' Run "registered on" or "registered off" to change it.'))
+    if done['removed_drafts']:
+        print('Threw away ' + str(done['removed_drafts']) + ' unsent request' + 's' * (done['removed_drafts'] != 1) + ' to brokers on no registry. Anything already sent carries on.')
 
 
 def do_apps(state, text='', off=False, on=False):

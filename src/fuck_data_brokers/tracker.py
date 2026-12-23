@@ -3,7 +3,7 @@
 import os
 import smtplib
 
-from . import addresses, clock, cloudmail, company_groups, errors, formcheck, inbound, laws, mailsettings, outbound, pages, person, records, replies, roster, simplelogin, storage, telecom, templates
+from . import addresses, clock, cloudmail, company_groups, errors, formcheck, inbound, laws, mailsettings, outbound, pages, person, records, regions, replies, roster, simplelogin, storage, telecom, templates
 
 
 LETTERS_WARNING = 'Some of these companies may not have you yet. This letter gives them your name and email.'
@@ -11,34 +11,80 @@ LETTERS_WARNING = 'Some of these companies may not have you yet. This letter giv
 
 def needs_letters_warning(state):
     """True until the person has answered the warning before the first batch of letters. Someone who sent a letter
-    before the warning existed has already made that choice, so they are not asked again."""
-    return not state.get('letters_warning_accepted') and not any(request.get('sent_at') for request in state.get('requests', {}).values())
+    before the warning existed has already made that choice. A one-time regional batch grants no ongoing consent."""
+    return not state.get('letters_warning_accepted') and not any(
+        request.get('sent_at') and not request.get('regional_batch') for request in state.get('requests', {}).values())
 
 
 def accept_letters_warning(state):
     state['letters_warning_accepted'] = True
 
 
-def prepare(state, limit=20, match='', forms=False, everything=False, confirm=None, keys=None):
+def asked_keys(state, forms):
+    """Block duplicate first requests, including another listing of the same company."""
+    # Ask again after AGAIN_DAYS when a broker said "done" or "nothing here". Forms stay off the list.
+    asked = {r['broker'] for r in state['requests'].values() if forms or r['state'] not in ('done', 'no_record')
+             or r['sent_at'] > clock.now() - AGAIN_DAYS * clock.DAY}
+    return asked | ({state['brokers'][k].get('same_as') for k in asked if k in state['brokers']} - {None})
+
+
+def eligible_first(state, key, broker, want, forms, batch=False):
+    """Apply the same location, channel and opt-in checks to previews and actual drafts."""
+    route = (not broker.get('email') and addresses.form_url(broker)) if forms else broker.get('email')
+    if not regions.visible(state, key):
+        return False
+    if batch:
+        from . import coverage
+        covered = coverage.covers(state['profile'], key, broker)
+    else:
+        covered = laws.covers(state['profile']['place'], broker, key)
+    return (route and not broker.get('same_as') and not broker.get('left_out') and regions.contains(broker, want)
+            and app_ok(state, key, want) and telecom.tel_ok(state, key)
+            and covered and business_ok(state, broker, want, key))
+
+
+def prepare(state, limit=20, match='', forms=False, everything=False, confirm=None, keys=None, my_number=None, batch=False, registered=False):
     """Write first letters for brokers that have an email address and no request yet. `match` keeps it to
     brokers whose name contains that text. With `forms`, it is the brokers with no email address instead.
-    `confirm` is asked once, before the first letter is written, and returns whether to go ahead. `keys` keeps it to those entries."""
+    `confirm` is asked once, before the first letter is written, and returns whether to go ahead. `keys` keeps it to those entries.
+    `registered` keeps it to brokers on a government registry, as "registered on" does for every run."""
     profile, law = person.need_profile(state), person.law_of(state)
-    # A broker that said "done" or "nothing here" is asked again after AGAIN_DAYS: they buy the same data again. No law sets the number.
-    asked = {r['broker'] for r in state['requests'].values() if forms or r['state'] not in ('done', 'no_record') or r['sent_at'] > clock.now() - AGAIN_DAYS * clock.DAY}
-    asked |= {state['brokers'][key].get('same_as') for key in asked if key in state['brokers']} - {None}  # a letter to one copy of a company asks the company
+    if regions.region(profile) and not regions.consistent(profile):
+        raise errors.Oops(regions.CHECK)
+    if my_number is not None:
+        choice = str(match or '').strip().lower()
+        targets = {k for k, b in regions.reviewed(profile['place']).items()
+                   if regions.number_email(b) and regions.exact(b, choice)}
+        if forms or len(targets) != 1:
+            raise errors.Oops('Use --my-number only with the full name of a local phone review service listed by find.')
+        keys = targets if keys is None else targets.intersection(keys)
+    asked = asked_keys(state, forms)
     skipped, want, made = set(state.get('skip', [])), str(match or '').strip().lower(), []
-    for key, broker in sorted(state['brokers'].items(), key=lambda item: item[1]['name'].lower()):
+    on_registry = roster.registered_keys(state) if registered or state.get('registered') else None
+    selected = state['brokers'].items() if keys is None else ((k, state['brokers'][k]) for k in keys if k in state['brokers'])
+    for key, broker in sorted(selected, key=lambda item: item[1]['name'].lower()):
         if len(made) >= limit:
             break
-        if key in asked or key in skipped or broker.get('same_as') or keys is not None and key not in keys or want not in broker['name'].lower() or not app_ok(state, key, want) or not telecom.tel_ok(state, key) or profile['place'] not in broker.get('only', laws.PLACES) or not business_ok(state, broker, want) or (broker.get('email') or not addresses.form_url(broker) if forms else not broker.get('email')):
+        if key in asked or key in skipped or (broker.get('batch_only') and not batch):
             continue
+        if on_registry is not None and key not in on_registry and not roster.chosen_by_name(key, broker, want, keys):
+            continue
+        if not eligible_first(state, key, broker, want, forms, batch):
+            continue
+        if regions.number_email(broker) and my_number is None:
+            raise errors.Oops('This service needs your own number. Add --my-number to enter it privately for this request.')
         if not made and confirm is not None and not confirm():
             break
         ref = records.new_ref()
         mine = telecom.with_phone(state, key, person.for_broker(profile, broker))
+        if regions.number_email(broker):
+            number = my_number(broker) if callable(my_number) else my_number
+            mine = dict(mine, regional_number=regions.own_number(profile['place'], number))
         subject, body = write_letter(mine, broker, key, law, ref, forms, everything)
         request = {'ref': ref, 'broker': key, 'law': law, 'state': 'draft', 'subject': subject, 'body': body, 'sent_at': 0, 'due_at': 0, 'answers': []}
+        if profile['place'] in regions.PLACES:
+            request['regional_place'] = profile['place']
+            request['regional_target'] = broker['email'] or broker['rights_url']
         request.update({'via': 'form'} if forms else {'draft': outbound.write_draft(mine, broker['email'], subject, body, ref, 'request')})
         records.log(request, 'Form sheet written.' if forms else 'Letter written.')
         state['requests'][ref] = request
@@ -50,7 +96,7 @@ def telecom_letter(state, key):
     """Your carrier's letter, or its form sheet when it publishes no privacy email. One already written is left as it is,
     and so is one written again since your details changed. Returns the request, or None when nothing may be written."""
     made = prepare(state, 1, keys={key}) or prepare(state, 1, forms=True, keys={key})
-    return made[0] if made else next((r for r in sorted(state['requests'].values(), key=lambda r: -(r.get('sent_at') or 0)) if r['broker'] == key), None)
+    return made[0] if made else next((r for r in sorted(state['requests'].values(), key=lambda r: -(r.get('sent_at') or 0)) if r['broker'] == key and regions.allowed(state, r)), None)
 
 
 def app_ok(state, key, want):
@@ -60,11 +106,14 @@ def app_ok(state, key, want):
     return not roster.apps_avoided(state) and bool(want)
 
 
-def business_ok(state, broker, want):
+def business_ok(state, broker, want, key=''):
     """Issue #94: a company that sells the contact details of people at work (B2B lists for sales teams) is a class of
     its own. It gets a letter only when the person asked for that class. Any other broker is always fine here.
     state.get('business') is True once they ran "business on"; `want` is the text given to letters --match, lower case, '' if none.
     Naming one in full writes to that one only: a word that merely appears in its name ("data") never opens the class."""
+    if broker.get('regional'):
+        return regions.exact(broker, want) or (broker['mode'] == 'work' and bool(state.get('business'))
+                                                and key in state.get('regional_work', ()))
     return not broker.get('business') or bool(state.get('business')) or want == broker['name'].lower()
 
 
@@ -85,6 +134,10 @@ def redraft(state):
     """Your details changed (issue #52): every letter and form text that has not gone out is written again from them,
     so no broker is sent an old name, address or law. One for a broker that holds no one from where you live now is dropped."""
     profile, law, done = person.need_profile(state), person.law_of(state), []
+    if regions.region(profile):
+        roster.load_regional(state)
+    records.clear_mail(state, lambda item: item['ref'] in state['requests'] and
+                       not regions.allowed(state, state['requests'][item['ref']]), sent=False)
     for ref, request in list(state.get('requests', {}).items()):
         broker, forms = state.get('brokers', {}).get(request['broker']), records.form_waiting(request) or request['state'] == 'form_blocked'
         if not broker or not not_gone_out(request):
@@ -92,9 +145,13 @@ def redraft(state):
         if roster.apps_avoided(state) and roster.is_app(request['broker']):
             del state['requests'][ref]
             continue
-        if profile['place'] not in broker.get('only', laws.PLACES):
+        if not regions.allowed(state, request) or (not request.get('batch_market') and not laws.covers(profile['place'], broker, request['broker'])):
             if not request['sent_at']:  # never reached them: thrown away, as forget() does. One that went out keeps its record.
                 del state['requests'][ref]
+            continue
+        if regions.number_email(broker) and not request['sent_at']:
+            # Never carry a private number into a new profile or regenerate from another saved phone.
+            del state['requests'][ref]
             continue
         mine = telecom.with_phone(state, request['broker'], person.for_broker(profile, broker))
         subject, body = write_letter(mine, broker, request['broker'], law, ref, forms, templates.APP_ALL in request['body'])
@@ -108,10 +165,10 @@ def redraft(state):
     return done
 
 
-def prepare_forms(state, limit=10, match=''):
+def prepare_forms(state, limit=10, match='', registered=False):
     """For brokers with no email address: the form you fill in yourself, with everything ready to paste.
     You are the person, so you press submit and you do any CAPTCHA. Nothing is bypassed and nothing is submitted for you."""
-    return prepare(state, limit, match, forms=True)
+    return prepare(state, limit, match, forms=True, registered=registered)
 
 
 def first_wait(law, sent):
@@ -134,6 +191,8 @@ def mark_sent(state, refs):
     unknown = [ref for ref, _ in wanted if ref not in state['requests']]
     if unknown:  # a mistyped reference recorded nothing and said so only as "nothing"
         raise errors.Oops('No request with reference ' + ', '.join(unknown) + '. Nothing was changed. "list" shows yours.')
+    for ref, _ in wanted:
+        regions.require(state, state['requests'][ref])
     first = lambda ref, label: not label and state['requests'].get(ref, {}).get('state') in ('draft', 'form')
     # Every reference is checked before any is recorded: one that does not say which of its emails went records nothing.
     picks = [(ref, None if first(ref, label) else records.follow_up(state, ref, label, 'sent')) for ref, label in wanted]
@@ -161,19 +220,23 @@ def held(state):
     return {item['ref']: item['broker'] for item in records.unsent(state) if state['brokers'][state['requests'][item['ref']]['broker']].get('unseen')}
 
 
-def send_queue(state, limit, first_letters=True):
-    """Only mail the tool can send now. Follow-ups do not count against the first-letter limit."""
+def send_queue(state, limit, first_letters=True, *, first_refs=None, scheduled=False):
+    """A reviewed batch is limited to those exact first letters, even when the set is empty."""
     blocked = held(state)
     items = [item for item in records.unsent(state) if item['ref'] not in blocked and (first_letters or item['label'] != 'request')]
+    if first_refs is not None:
+        items = [i for i in items if i['label'] == 'request' and i['ref'] in first_refs]
+    if scheduled:
+        items = [i for i in items if i['label'] != 'request' or not state['requests'][i['ref']].get('regional_batch')]
     return [i for i in items if i['label'] != 'request'] + ([i for i in items if i['label'] == 'request'][:max(0, limit)] if first_letters else [])
 
 
-def send_all(state, limit=20, password=None, interactive=False, first_letters=True):
+def send_all(state, limit=20, password=None, interactive=False, first_letters=True, *, first_refs=None, scheduled=False):
     """Send what is waiting: follow-ups first, then first letters, up to the limit. Each one is recorded the moment
     the mail server accepts it and the record is saved, so stopping half way never sends anything twice.
     An address the server refuses is a bounce, as if they had written back, and never holds up the rest."""
     profile = person.need_profile(state)
-    items, done = send_queue(state, limit, first_letters=first_letters), []
+    items, done = send_queue(state, limit, first_letters=first_letters, first_refs=first_refs, scheduled=scheduled), []
     items = [dict(i, sender=person.for_broker(profile, state['brokers'][state['requests'][i['ref']]['broker']])['email']) for i in items]
 
     def accepted(item, bounced=False):
@@ -183,7 +246,7 @@ def send_all(state, limit=20, password=None, interactive=False, first_letters=Tr
         if bounced:  # as a bounce reply: their form if they have one, otherwise the address is dead
             records.clear_mail(state, lambda m: m['ref'] == item['ref'], sent=False)
             request['bounced_to'] = item['to']
-            request.update(state='form', via='form', body=templates.form_text(profile, request['law'], item['ref'])) if addresses.form_url(state['brokers'][request['broker']]) else request.update(state='bounced')
+            request.update(state='form', via='form', body=templates.form_text(profile, request['law'], item['ref'], request['broker'])) if addresses.form_url(state['brokers'][request['broker']]) else request.update(state='bounced')
             records.log(request, 'Bounced: ' + item['to'] + ' does not exist.')
             done.append(item['ref'] + ' (bounced: ' + item['to'] + ' does not exist)')
             storage.save(state)
@@ -227,10 +290,13 @@ def form_problem(state, ref, reason):
     request = state['requests'].get(ref)
     if not request:
         raise errors.Oops('No request with reference ' + ref + '.')
+    regions.require(state, request)
     broker = state['brokers'][request['broker']]
     # Use the saved reference for instructions, never a value pasted at the prompt.
     ref = request['ref']
     result = {'ref': ref, 'broker': broker['name'], 'kind': 'form_' + reason, 'answer': None}
+    if broker.get('left_out'):
+        raise errors.Oops('This broker is off the list. No follow-up will be written.')
     if request['broker'] in state.get('skip', ()):
         raise errors.Oops('You skipped this broker. Nothing was changed.')
     if not request['sent_at'] and roster.apps_avoided(state) and roster.is_app(request['broker']):
@@ -290,11 +356,14 @@ def form_demands_id(state, ref):
     request = state['requests'].get(str(ref or '').strip())
     if not request:
         raise errors.Oops('No request with reference ' + str(ref) + '.')
+    regions.require(state, request)
     if not (records.form_waiting(request) or (request.get('via') == 'form' and request['state'] in ('sent', 'acknowledged', 'answered'))):
         raise errors.Oops('That request is not waiting on a form.')
     if roster.apps_avoided(state) and roster.is_app(request['broker']) and not request['sent_at']:
         raise errors.Oops('App platforms (app-*) are currently excluded. Run "apps on" first if you want to email this platform.')
     broker = state['brokers'][request['broker']]
+    if broker.get('left_out'):
+        raise errors.Oops('This broker is off the list. No follow-up will be written.')
     profile = person.for_broker(profile, broker)
     records.log(request, 'Their form demands an identity document.')
     if request['sent_at'] and broker.get('email'):
@@ -333,7 +402,11 @@ def chase(state):
     profile, out, skipped = person.need_profile(state), {'reminders': [], 'complaints': []}, set(state.get('skip', []))
     queued = {item['ref'] for item in state.get('mail', [])}
     for request in [r for r in state['requests'].values() if r['broker'] not in skipped]:  # a broker you skip is never written to
+        if not regions.allowed(state, request):
+            continue
         broker, waiting = state['brokers'][request['broker']], waiting_for_reply(request)
+        if broker.get('left_out'):
+            continue
         if waiting and request['due_at'] and request['due_at'] < clock.now() and not request.get('reminded'):
             subject, body = templates.reminder_letter(profile, broker, request['law'], request)
             if broker.get('email'):
@@ -368,6 +441,8 @@ def routine(state, limit=20, send=False, read=False):
         done['new_brokers'] = roster.load_brokers(state)['new']
     except Exception as problem:  # the list you already have is still good
         done['notes'].append('The broker list was not refreshed: ' + (str(problem) or type(problem).__name__)[:120])
+    if regions.region(state['profile']) and not state.get('business'):
+        done['notes'].append(regions.TIP)
     done['letters_written'] = len(prepare(state, limit))
     if done['letters_written'] and needs_letters_warning(state):
         done['notes'].append(LETTERS_WARNING + ' Run "send" once to answer; a scheduled run goes by that answer.')
@@ -383,18 +458,18 @@ def routine(state, limit=20, send=False, read=False):
         except Exception as problem:  # whatever went wrong there, the rest of the run still happens
             done['notes'].append('Your mailbox was not read: ' + (str(problem) or type(problem).__name__)[:200])
     chased = chase(state)
-    done['forms_waiting'] = sum(1 for r in state['requests'].values() if records.form_waiting(r))
+    done['forms_waiting'] = len(records.forms_waiting(state))
     done['reminders_written'], done['complaints_ready'] = len(chased['reminders']), len(chased['complaints'])
     done['waiting_to_send'], done['send_page'], done['forms_page'] = len(records.unsent(state)), pages.write_send_page(state), pages.write_forms_page(state)
     if send:
         settings = mailsettings.load(state['profile'])
         limit_now = max(limit, 20)
         allow_new = not needs_letters_warning(state)
-        waiting_new = any(item['label'] == 'request' for item in send_queue(state, limit_now))
+        waiting_new = any(item['label'] == 'request' for item in send_queue(state, limit_now, scheduled=True))
         if settings.get('transport') not in cloudmail.PROVIDERS and not os.environ.get('FDB_SMTP_PASS') and not settings.get('remember'):
             done['notes'].append('Nothing was sent: set FDB_SMTP_PASS to your app password to send on a schedule, or open the send page.')
         else:
-            done['sent'] = send_all(state, limit_now, first_letters=allow_new)  # letters already waiting go out whatever today's limit for new ones
+            done['sent'] = send_all(state, limit_now, first_letters=allow_new, scheduled=True)  # letters already waiting go out whatever today's limit for new ones
             done['waiting_to_send'] = len(records.unsent(state))
             if not allow_new and waiting_new:
                 done['notes'].append('New letters were not sent: run "send" once and answer the warning about companies that may not hold you yet.')
@@ -413,7 +488,11 @@ def request_states(state):
     shown = {}
     for request in state['requests'].values():
         key, ref = request['state'], request['ref']
-        if key == 'draft' and records.form_waiting(request):
+        if not regions.allowed(state, request) and key not in ('done', 'no_record', 'suppressed', 'bounced'):
+            shown[ref] = 'outside current regional coverage, no further requests'
+        elif state['brokers'].get(request['broker'], {}).get('left_out') and key not in ('done', 'no_record', 'suppressed', 'bounced'):
+            shown[ref] = 'off the list, no further requests'
+        elif key == 'draft' and records.form_waiting(request):
             shown[ref] = 'form sheet written, not submitted'
         elif key == 'answered' and ref in waiting:
             shown[ref] = STATE_WORDS['answer_waiting']
@@ -428,14 +507,15 @@ def status(state):
     counts = {}
     for words in request_states(state).values():
         counts[words] = counts.get(words, 0) + 1
-    brokers = state['brokers']
+    brokers = regions.available(state)
     shared = shared_emails(state)
     shared_lines = [email + ' -> ' + ', '.join(names) for email, names in shared.items()]
     groups = company_groups.for_requests(state)
     return {'you': (state['profile'] or {}).get('name', ''), 'brokers_known': len(brokers), 'brokers_with_email': sum(1 for b in brokers.values() if b.get('email')),
             'requests': len(state['requests']), 'by_state': dict(sorted(counts.items())),
-            'overdue': sum(1 for r in state['requests'].values() if waiting_for_reply(r) and r['due_at'] and r['due_at'] < clock.now()),
+            'overdue': sum(1 for r in state['requests'].values() if regions.allowed(state, r) and waiting_for_reply(r) and r['due_at'] and r['due_at'] < clock.now() and not brokers.get(r['broker'], {}).get('left_out')),
             'work_contact_sellers': 'written to' if state.get('business') else 'not written to (run "business on" to change it)',
+            'who_gets_letters': 'only brokers on a government registry (run "registered off" to change it)' if state.get('registered') else 'every broker on the list (run "registered on" for only those on a government registry)',
             'app_platforms': 'excluded; no app-* emails or forms (run "apps on" to change it)' if roster.apps_avoided(state) else 'only when named with --match (run "apps off" to exclude all app-*)',
             **({'read_yourself': state['to_read']} if state.get('to_read') else {}),
             **({'shared_addresses': shared_lines} if shared_lines else {}),
@@ -466,8 +546,14 @@ def listing(state, text='', page=1, hide=False, size=50):
         if group:
             related = [name for key, name in group['members'].items() if key != r['broker']]
             names = ', '.join(related[:2]) + (' and %d more' % (len(related) - 2) if len(related) > 2 else '')
-            notes.append('Same parent as %s (%s, as of %s). Each request stays separate.' %
-                         (names, group['parent'], group['as_of']))
+            parent, date = group['parent'], group['as_of']
+            if company(r) == parent:
+                note = 'Parent company of %s (as of %s)' % (names, date)
+            elif parent in related:
+                note = 'Subsidiary of %s (as of %s)' % (parent, date)
+            else:
+                note = 'Same parent as %s (%s, as of %s)' % (names, parent, date)
+            notes.append(note + '. Each request stays separate.')
         rows.append({'ref': r['ref'], 'sent': clock.day(r['sent_at']) if r.get('sent_at') else '', 'state': shown[r['ref']],
                      'theirs': ('on record' if r.get('their_ref') else '') if hide else r.get('their_ref', ''),
                      'company': 'company ' + str(numbered[r['broker']]) if hide else company(r),
@@ -507,7 +593,6 @@ def set_their_ref(state, ref, number):
 
 def record_sent(state, refs):
     if refs == ['all']:
-        avoid = roster.apps_avoided(state)
-        drafts = [r['ref'] for r in state['requests'].values() if r['state'] == 'draft' and r.get('via') != 'form' and state['brokers'][r['broker']].get('email') and not (avoid and not r.get('sent_at') and roster.is_app(r['broker']))]
-        return mark_sent(state, drafts) + records.clear_mail(state, lambda item: True)
+        drafts = [item['ref'] for item in records.unsent(state) if item['label'] == 'request']
+        return mark_sent(state, drafts) + records.clear_mail(state, lambda item: item['ref'] in state['requests'] and regions.allowed(state, state['requests'][item['ref']]))
     return mark_sent(state, refs)

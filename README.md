@@ -1,10 +1,16 @@
 # f*ck_data_brokers.py
 
+🌐 **[Language guides](https://github.com/gary23w/f-ck_data_brokers/wiki/Language-guides)**　[English](#use-it-without-ai) · [简体中文](https://github.com/gary23w/f-ck_data_brokers/wiki/Chinese-Simplified) · [繁體中文](https://github.com/gary23w/f-ck_data_brokers/wiki/Chinese-Traditional) · [Português](https://github.com/gary23w/f-ck_data_brokers/wiki/Portuguese) · [Español](https://github.com/gary23w/f-ck_data_brokers/wiki/Spanish) · [Français](https://github.com/gary23w/f-ck_data_brokers/wiki/French)
+
+**[Opt out of all eligible brokers where you live](#opt-out-of-all-eligible-brokers)** · [Coverage by location](docs/batch-coverage.md) · [Broker-by-broker sources](docs/batch-sources.csv)
+
 [![Tests](https://github.com/gary23w/f-ck_data_brokers/actions/workflows/tests.yml/badge.svg)](https://github.com/gary23w/f-ck_data_brokers/actions/workflows/tests.yml)
 [![Stars](https://img.shields.io/github/stars/gary23w/f-ck_data_brokers?style=flat)](https://github.com/gary23w/f-ck_data_brokers/stargazers)
 [![Forks](https://img.shields.io/github/forks/gary23w/f-ck_data_brokers?style=flat)](https://github.com/gary23w/f-ck_data_brokers/forks)
 [![License](https://img.shields.io/github/license/gary23w/f-ck_data_brokers)](LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/gary23w/f-ck_data_brokers)](https://github.com/gary23w/f-ck_data_brokers/commits/main)
+
+[Official website](https://databrokers.dev/) [Databrokers Myth Debunked](https://databrokers.dev/#myth)
 
 [![Join the Agent Garrett Discord](https://img.shields.io/badge/Discord-Join%20Agent%20Garrett-5865F2?logo=discord&logoColor=white)](https://agent.garrettstimpson.ca/discord)
 
@@ -84,6 +90,8 @@ Every menu item is also a command, if you prefer: `python fuck_data_brokers.py -
 
 `list` shows every request on one line: its reference, when it went, where it stands, the company, and the company's own number for it once a reply gives one. A follow-up or a complaint that quotes their number shows the request reached them. To share the list, `list --hide` leaves out the companies and their numbers.
 
+`list` also shows which companies you’ve written to share an email address. When a company names its subsidiaries in a filing or privacy notice, we can show those connections too. Run `status` for the source and date of each group. Each company gets its own letter and answers separately. `list --hide` leaves out these connections.
+
 **Or install it** with pip, lists included:
 
 ```
@@ -96,7 +104,7 @@ Then type `fuck-data-brokers` wherever this page says `python fuck_data_brokers.
 
 You do not need to pay for an email service. Pick whichever is easier.
 
-**The send page (no setup at all).** After writing letters, the tool gives you a page called `send.html`. Open it in your browser. Each letter has a button that opens it in your email, already addressed and written. Press send. Next. If the button does not open your email, the page also has copy buttons for the address, the subject and the letter. When you are done, run `python fuck_data_brokers.py sent all` so the clock starts.
+**The send page (no setup at all).** After writing letters, the tool gives you a page called `send.html` in the `outbox` folder (`optout-send.html` if you ran `optout-all`). Open it in your browser. Each letter has a button that opens it in your email, already addressed and written. Press send. Next. If the button does not open your email, the page also has copy buttons for the address, the subject and the letter. When you are done, run `python fuck_data_brokers.py sent all` so the clock starts.
 
 **Let the tool send them.** Run `python fuck_data_brokers.py send`. It knows the servers for Gmail, Yahoo and iCloud. For other providers, enter the sending server when asked. You can include a port, for example `127.0.0.1:1025`. Use your provider’s *app password*. By default the tool forgets it when it exits.
 
@@ -116,7 +124,7 @@ Run `python fuck_data_brokers.py setup --mail graph` with the client ID of your 
 
 Run `send` or `inbox` and follow the [Microsoft device sign-in](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code) prompt. The primary signed-in mailbox must match your first address in setup. Use `setup --mail graph --remember` to request offline access and keep a refresh token in your system password manager. For unattended runs you can also supply a current `FDB_GRAPH_ACCESS_TOKEN`. No mailbox password is needed.
 
-API inbox checks cover the Inbox folder and use read-only operations. The same sender and request checks apply as with IMAP. A provider accepting a message starts the reminder clock. It does not prove delivery. If the connection fails during submission, check Sent before retrying. OAuth is available from the CLI only.
+API inbox checks cover the Inbox and spam or junk folders and use read-only operations. The same sender and request checks apply as with IMAP. A provider accepting a message starts the reminder clock. It does not prove delivery. If the connection fails during submission, check Sent before retrying. OAuth is available from the CLI only.
 
 ### Gmail with Google sign-in
 
@@ -202,7 +210,9 @@ The request carries on in writing without the form. See [What happens when I ref
 
 ## Use it with your AI
 
-The tool is also an MCP server, so an AI assistant that supports MCP can do the boring part for you. Add this to your AI app's MCP settings, with the real path to the file:
+The tool is also an MCP server, so an AI assistant that supports MCP can do the boring part for you. You can [inspect its tools and their inputs on Glama](https://glama.ai/mcp/servers/gary23w/f-ck_data_brokers) before installing it.
+
+Replace the example path with the real path to the file and add this to your AI app's MCP settings.
 
 ```json
 {
@@ -246,6 +256,70 @@ A broker that refuses twice gets a final notice with seven days to act. After th
 - Write to a broker twice with the same request.
 - Tell you that you are deleted when all it knows is that a letter was sent.
 
+## Opt out of all eligible brokers
+
+Use the [main branch ZIP](https://github.com/gary23w/f-ck_data_brokers/archive/refs/heads/main.zip) if your installed version does not have the `optout-all` command. Extract it and run the commands from that folder.
+
+Choose **A** on the first menu page or run the following command. It works with every setup location. **Anywhere else** needs a country or territory with documented coverage.
+
+```
+python fuck_data_brokers.py optout-all
+```
+
+**Review once.** The tool shows eligible recipients for your saved location, including work contacts. On a first run it asks where you live, then for your name and email if you go ahead. Coverage does not prove a company has your data. Your request can give it your name and email. Use `optout-all --preview` to see the list without saving anything, or `skip NAME` after setup to exclude a provider.
+
+**Use your actual location.** Enter a country, the full name of a US state, `US-CA` for California or `Quebec`. Type `list` for the setup choices. With a broad European or US profile, you can enter your country or state to include local directories. Leave it blank to include only sources that cover the whole group. For **Anywhere else**, an unknown or missing location stops the batch.
+
+[Check the coverage table](docs/batch-coverage.md), [review the latest 24 brokers](docs/market-review.md) or [look up a broker and its sources](docs/batch-sources.csv). A California, Oregon or Texas registration qualifies a company for that state. A separate source is needed elsewhere. The batch leaves out unverified markets, user-added addresses, account platforms and phone carriers. A broker may still need you to identify a listing or verify an address on its own site.
+
+* **S** sends the listed first emails through your mailbox and prepares the forms. **D** saves drafts and forms only. **Enter** cancels. Existing first drafts are reused. Pending replies and reminders stay in their own queue.
+* A new HKJunkCall or Whoscall request needs your own **+852** or **+886** number respectively. Press Enter to leave that request out. The number stays in that request and its draft.
+* Open the local forms page shown by the command. Complete verification and submit forms yourself. Record each submitted form with `sent REF`. Browser and phone controls have no reference.
+
+You can run the command again after an interruption. It keeps sent history and skips outstanding requests. The batch leaves `business` settings alone and keeps its unsent first letters out of scheduled sends. Your mailbox provider may limit daily sending, especially for states with hundreds of registrations. Resume with `optout-all` to keep delivery limited to this group. The separate `letters`, `auto` and `send` commands still use their existing rules and may include other recipients.
+
+## Opt out in Chinese, English or Portuguese
+
+**Mainland China, Hong Kong, Macao and Taiwan** each have a [reviewed list with sources for each region](docs/regional-coverage.md). These locations use the same one-time command.
+
+| Where you live | Email drafts | Form sheets | Browser or phone controls |
+| --- | ---: | ---: | ---: |
+| Mainland China | 12 | 9 | 1 |
+| Hong Kong | 4 | 6 | 1 |
+| Macao | 3 | 4 | 1 |
+| Taiwan | 5 | 5 | 2 |
+
+To choose just one provider, leave `business` off and use its full name.
+
+```
+python fuck_data_brokers.py letters --match "Lusha Systems, Inc"
+python fuck_data_brokers.py forms --match AroundDeal
+```
+
+The first command prepares a Chinese and English email for review. The second prepares a local form sheet for you to submit yourself. Neither command sends anything. Run only the one you need. If you live elsewhere, keep your actual location and choose a language separately for a blank request.
+
+Run `python fuck_data_brokers.py find` for the exact command for each local provider. In mainland China, `letters --match 企查查` prepares a support request and `forms --match 水滴信用` prepares the steps for contact verification. For phone-label emails, use `letters --match HKJunkCall --my-number` in Hong Kong or `letters --match Whoscall --my-number` in Taiwan. The tool asks for your own number separately and includes it in the draft.
+
+[See what can be automated](docs/regional-coverage.md#what-the-tool-can-do-for-the-16-previously-manual-services). The batch includes eligible services from the 16 previously listed as self-service. Eight accept email requests. Five form sheets need you to submit the request. The remaining three open local browser controls or instructions for calling from the affected line. Opening a cookie control may change that browser’s settings.
+
+`business on` saves only the work-contact providers you enable. Earlier settings without a saved list need a fresh opt-in. Check the list before enabling scheduled requests. A scheduled sender can deliver drafts created separately with `letters`.
+
+[Download the offline guide and 69 templates](https://raw.githubusercontent.com/wiki/gary23w/f-ck_data_brokers/guides/regional-opt-outs.zip) · [简体中文使用指南](https://github.com/gary23w/f-ck_data_brokers/wiki/Chinese-Simplified) · [繁體中文使用指南](https://github.com/gary23w/f-ck_data_brokers/wiki/Chinese-Traditional)
+
+To contact one company yourself, print a blank request. This works without setup. It leaves your saved details, mailbox and send queue alone.
+
+```
+python fuck_data_brokers.py optout cn --kind removal
+python fuck_data_brokers.py optout hk
+python fuck_data_brokers.py optout mo --lang pt
+python fuck_data_brokers.py optout tw
+python fuck_data_brokers.py optout general --lang zh-Hans
+```
+
+Choose the law separately from the language. Use `general` if you are unsure. The first line is the subject. Replace the brackets with the least information a verified recipient needs. The default asks to stop marketing and keeps your account open.
+
+[See the language options, official forms and limits](docs/regional-opt-outs.md) · [简体中文](docs/regional-opt-outs.md#简体中文) · [繁體中文](docs/regional-opt-outs.md#繁體中文) · [Português](docs/regional-opt-outs.md#português)
+
 ## Where it works
 
 Pick where you live in setup. The tool uses that choice to select local brokers and the wording of your request. Places marked **privacy policy** let you reach those brokers with a general request while local rights and complaint routes are still being checked.
@@ -276,6 +350,7 @@ Pick where you live in setup. The tool uses that choice to select local brokers 
 | Quebec | Law 25 | Commission d'accès à l'information |
 | European Union, Norway, Iceland or Liechtenstein | GDPR, Articles 17, 19 and 21 | Your national data protection authority |
 | Spain | GDPR, Articles 17, 19 and 21, with [Ley Orgánica 3/2018](https://www.boe.es/eli/es/lo/2018/12/05/3) | [Agencia Española de Protección de Datos (AEPD)](https://www.aepd.es/preguntas-frecuentes/13-reclamaciones-ante-aepd-y-ante-otros-organismos-competentes/FAQ-1303-puedo-interponer-una-reclamacion-respecto-al-ejercicio-de-los-derechos-de-proteccion-de-datos) |
+| Austria | GDPR, Articles 17, 19 and 21 | [Österreichische Datenschutzbehörde (DSB)](https://dsb.gv.at/eingabe-an-die-dsb/beschwerde) |
 | United Kingdom | UK GDPR, Articles 17, 19 and 21 | Information Commission's Office (ICO) |
 | Brazil | LGPD, Article 18 | ANPD |
 | Australia | Privacy Act 1988, Australian Privacy Principles 7 and 11 | Office of the Australian Information Commissioner |
@@ -292,11 +367,16 @@ Pick where you live in setup. The tool uses that choice to select local brokers 
 | Uruguay | Law 18,331, Articles 15 and 21 | Unidad Reguladora y de Control de Datos Personales |
 | Israel | Protection of Privacy Law, sections 13 and 17F | Privacy Protection Authority |
 | India | Your broker's privacy policy until 13 May 2027, then the DPDP Act where it applies | The company's grievance officer first, then the Data Protection Board of India for covered grievances from that date |
+| Nepal | The broker's own privacy policy | No route configured in this tool |
+| Bhutan | The broker's own privacy policy | No route configured in this tool |
 | Türkiye | [Law No. 6698](https://www.kvkk.gov.tr/Icerik/6649/Personal-Data-Protection-Law), Articles 7, 11 and 13 | Personal Data Protection Board |
 | South Korea | [Personal Information Protection Act](https://elaw.klri.re.kr/eng_mobile/viewer.do?hseq=62389&key=15&type=sogan), Articles 35, 36 and 37 | KISA Privacy Call Center |
 | Singapore | [Personal Data Protection Act 2012](https://sso.agc.gov.sg/Act/PDPA2012?WholeDoc=1), sections 16 and 25 | Personal Data Protection Commission |
+| Mainland China | [Personal Information Protection Law](https://www.cac.gov.cn/2021-08/20/c_1631050028355286.htm), Articles 15, 24, 27, 44, 47 and 50 | The authority responsible for the processing under Article 65 |
+| Macao | [Law 8/2005](https://www.al.gov.mo/file/colect/col_lei-08/po/3a.htm), Articles 11 and 12 | [Personal Data Protection Bureau](https://www.dspdp.gov.mo/en/complaints.html) |
 | Hong Kong | [Personal Data (Privacy) Ordinance](https://www.pcpd.org.hk/english/resources_centre/publications/files/GN_DM_e.pdf), sections 35G and 35L | Privacy Commissioner for Personal Data |
 | Taiwan | [Personal Data Protection Act](https://law.pdpc.gov.tw/EngLawContent.aspx?id=5&lan=E), Articles 3, 11, 13 and 20 | The authority responsible for the broker's industry |
+| Thailand | [Personal Data Protection Act, B.E. 2562 (2019)](https://www.pdpc.or.th/wp-content/uploads/2023/12/2_Personal-Data-Protection-Act-2019.pdf), sections 30, 32 and 33 | Office of the Personal Data Protection Committee |
 | Philippines | Data Privacy Act of 2012, section 16(e) | National Privacy Commission |
 | Albania | [Law No. 124/2024](https://www.idp.al/wp-content/uploads/2025/08/Eng-_Law-124_2024-_On-Personal-Data-Protection.pdf), Articles 15 and 19 | Commissioner for the Right to Information and Protection of Personal Data |
 | Bosnia and Herzegovina | [Law on Personal Data Protection](https://www.azlp.ba/Gradani/default.aspx?id=4702&langTag=bs-BA&pageIndex=1&template_id=149), Articles 19 and 23 | Personal Data Protection Agency |
@@ -327,13 +407,25 @@ Pick where you live in setup. The tool uses that choice to select local brokers 
 
 **In Guyana?** The tool uses the broker’s privacy policy. [Act 18 of 2023](https://officialegazette.gov.gy/publications/8c58dcd0-d965-40bc-98dc-d0d965f0bce7) requires a commencement order. We have yet to verify one.
 
-**In the EU, UK or Brazil?** The broker list comes from US registries, because the US is where brokers are made to register. Your law still reaches them: the GDPR covers a company outside the EU that offers services to people in the EU or tracks what they do there (Article 3(2)), the UK GDPR does the same for people in the UK (Article 3(2)), and Brazil's law covers a company that processes the data of people in Brazil (Article 3). Add any broker from your own country with the `add` command.
+**In the EU, UK or Brazil?** Use `optout-all --preview` to see market-specific sources. For an EU profile, enter your country to include local directories. The ordinary broker list also includes US registrations whose coverage outside their state may be unknown.
 
 **In India?** Choose India in setup. The tool asks for deletion and written confirmation now. From [13 May 2027](https://www.pib.gov.in/PressReleasePage.aspx?PRID=2336151), new requests also invoke sections 11 and 12 of the [Digital Personal Data Protection Act](https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf) for data you previously consented to have processed. Processing outside India must be linked to offering goods or services to people in India. Some public data and other processing are exempt. The [Rules](https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf) allow up to 90 days to answer a grievance. The tool's 30-day reminder is just a reminder.
+
+**In Nepal?** Choose Nepal in setup. The tool asks for deletion under the broker's own privacy policy. The [Individual Privacy Act, 2075 (2018)](https://lawcommission.gov.np/content/12261/12261-the-privacy-act-2075/) and its Rules restrict the collection, use and disclosure of personal information and limit data collected with consent to the purpose it was collected for. The Act gives no general right to access or erase personal data, and Nepal has no data protection authority. Section 28's correction right applies only to information held by a public body, not a private company. Section 26 bars a company from using or giving out personal information it holds without consent, with exceptions such as information already published. The government prosecutes that offence, not you (section 29(3)); section 31 lets a person harmed by it ask the District Court for compensation. Ignoring or refusing a deletion request is not itself an offence under the Act. The Information Technology and Cyber Security Bill, 2082 lapsed in September 2025. The letter is a request, not a demand under a statutory erasure right. Add any Nepali broker with the `add` command.
+
+**In Bhutan?** Choose Bhutan in setup. The tool asks for deletion under the broker's own privacy policy. Bhutan has no standalone data protection Act, general statutory right to erasure or data protection authority. Chapter 17 (sections 336–351) of the [Information, Communications and Media Act 2018](https://www.bicma.gov.bt/data/publications/act/BICM_Act_2018_English.pdf) requires an ICT or media facility or service provider and vendor to protect personal information, publish a privacy policy explaining how users can review, amend or remove their information, and use collected data only for its intended purpose; section 340 says information may be removed or withdrawn on the user's request. Chapter 21 (sections 384–386) requires a person to obtain written permission before collecting, collating or processing personal information unless the law permits or requires it, bars disclosure without written authorisation unless legally required or permitted, and requires obsolete data to be deleted or destroyed. Disclosing personal data without consent or against the Act is an offence, and a court can order compensation to the person harmed (section 391). The Act extends to Bhutan, and to offences committed abroad only where they involve a computer system or network located in Bhutan (sections 3 and 4), so it may not reach a foreign broker. The [National Data Governance Framework 2025](https://nsb.gov.bt/wp-content/uploads/2026/08/National-Data-Governance-Framework_2025-BHUTAN.pdf), in effect from 11 July 2025, directs the National Statistics Bureau to lead privacy and protection regulation, requires entities to apply minimum data safeguards while no national regulation is in place, and lists a Data Privacy and Protection Regulation or Guideline as a planned action. The letter is a request, not a demand under a general statutory erasure right. Add any Bhutanese broker with the `add` command.
+
+**In Thailand?** Choose Thailand in setup. The letter invokes the [Personal Data Protection Act, B.E. 2562 (2019)](https://www.pdpc.or.th/wp-content/uploads/2023/12/2_Personal-Data-Protection-Act-2019.pdf) (PDPA), whose rights chapters have applied since 1 June 2022. Under section 32(2) a broker must stop using your data for direct marketing once you object, and sections 33(2) and (3) then require erasure where you withdraw consent or your direct-marketing objection stands. Section 30 gives access to, and a copy of, the data within 30 days, and section 33 paragraph three makes a controller that made the data public inform other controllers of the request. The Act sets no fixed deadline for erasure, so the tool's 30-day reminder is just a reminder. If a broker refuses, section 73 lets you complain to the Office of the Personal Data Protection Committee (PDPC): online at [complaint.pdpc.or.th](https://complaint.pdpc.or.th), in person or by post, using the address on its [contact page](https://www.pdpc.or.th/contact-us/). An official checks it within 15 days, and an expert committee can order action and impose an administrative fine; sections 77 and 78 allow compensation and punitive damages. Exemptions include legal claims, public interest and freedom of expression. Add any Thai broker with the `add` command.
 
 **In Australia?** Australian law has no general right to have your data deleted yet. The letter uses what the law does give you: Australian Privacy Principle 7.6 lets you tell a company to stop sending you direct marketing, to stop using or disclosing your details to help others market to you, and to name where it got them; it must do so free and within a reasonable period, which the regulator generally treats as 30 days. The letter also withdraws your consent, and asks the broker to destroy or de-identify what it no longer needs, which APP 11.2 requires. Most businesses with turnover of $3 million or less are outside the Privacy Act, but not one that trades in personal information without consent (section 6D(4)). A company outside Australia is covered only if it carries on business in Australia (section 5B), and many brokers on the US registries do not; for those the letter is a request, not a demand. Add any Australian broker with the `add` command.
 
 **In California?** Use the state's own free service too: [DROP](https://privacy.ca.gov/drop/). One request there reaches every broker registered in California, and they have to check it again at least every 45 days. This tool still covers brokers registered elsewhere, and it reads and answers what brokers write back.
+
+**In Austria?** Choose Austria for the EU broker list and the English GDPR letter. The [DSB explains how to file a complaint in German](https://dsb.gv.at/eingabe-an-die-dsb/beschwerde). For personally addressed advertising mail, `more` explains who receives your details if you join the [WKO Robinsonliste](https://www.wko.at/robinsonliste).
+
+**In Türkiye?** Choose Türkiye in setup. The letter asks the broker to erase or destroy your data under Articles 7 and 11 of [Law No. 6698 (KVKK)](https://www.kvkk.gov.tr/Icerik/6649/Personal-Data-Protection-Law). It also asks whether the broker processes your data and which third parties received it. The request is in Turkish and English.
+
+Apply to the data controller first and keep proof of delivery. Under Article 13, the controller has at most **30 days** to respond. If it refuses or gives an inadequate answer within that time, [Article 14](https://www.kvkk.gov.tr/Icerik/6616/Right-to-Lodge-a-Complaint-with-the-Board-) gives you **30 days from learning of the answer** to complain to the Personal Data Protection Board. If the controller has not answered within 30 days, you can complain as soon as that period ends. In all cases you must file **no later than 60 days from the original application**. [A late reply does not restart the clock](https://www.kvkk.gov.tr/Icerik/5358/Kamuoyu-Duyurusu). The tool explains where to file. You must file the complaint yourself, so do not wait for reminders.
 
 ## Questions people ask
 
@@ -430,13 +522,17 @@ The list comes from official public registries, where companies have to register
 - the [Oregon Division of Financial Regulation](https://dfr.oregon.gov/business/licensing/data-broker-registry)
 - the [Texas Secretary of State](https://texas-sos.appianportalsgov.com/data-broker-registry)
 
-Together that is more than 700 companies. You do not have to live in any of those states to write to them. A company registered in more than one place is written to once.
+The three registries cover more than 700 companies. `optout-all` uses each registration in its own state and combines duplicate entries for the same broker. Separate legal entities may share a mailbox.
 
 You can also [search Vermont’s registry](https://bizfilings.vermont.gov/databrokersearch/Search) by name or record number. The search requires human verification. The bundled list does not yet include a Vermont import. [Vermont’s spreadsheet requirement](https://legislature.vermont.gov/statutes/section/09/062/02446) takes effect on January 1, 2027.
 
-A job in this repository checks California's registry every hour. When a new broker registers there, it is on the list within the hour, and the commit says who it was. Oregon and Texas do not allow programs to fetch their lists, so those are downloaded by hand from the official pages and added with `update-list --from`.
+The batch uses the [shipped sources](docs/batch-coverage.md) so that its review works offline. Oregon and Texas publish lists for manual import with `update-list --from`. The ordinary `brokers` command can also check California for updates.
 
 The tool also fetches California's live registry when you ask for the list. A copy of everything, `brokers.json`, ships with the tool.
+
+**Some brokers need a browser or device ID.** A letter with your name can give them personal details they cannot use to find your advertising record. Run `python fuck_data_brokers.py more` or choose **More you can do for free** to see their privacy pages. Open each link yourself in the browser or on the device you want to cover. An advertising opt-out and a deletion request can be separate choices.
+
+The [reviewed list](src/fuck_data_brokers/data/more_brokers.json) includes Alphonso, Connatix, Dstillery, Hivestack (Perion), Kinesso (UK), Magnite and PubMatic. Look for `identifier_step` under `left_out`. The tool skips letters and form sheets for these brokers and never asks you to enter an advertising ID.
 
 **Know a broker that is on no registry?** Open an issue with its name, its privacy page or privacy email, and a link showing that it sells or shares personal information. Reviewed reports go into `more_brokers.json`. Nothing gets on the list because a program guessed.
 
@@ -463,6 +559,8 @@ This repository looks after itself:
 - **Every week** it checks whether the parts its jobs are built from have newer versions.
 
 ## Tests
+
+To rebuild the [offline guide](docs/regional-opt-outs.md) for the wiki, run `python docs/regional-guide/build.py PATH`. Choose a folder outside your checkout. The builder uses the shipped regional routes and the same text as `optout`. Upload `regional-opt-outs.zip` to the wiki's `guides` folder after checking the output.
 
 ```
 python -m unittest

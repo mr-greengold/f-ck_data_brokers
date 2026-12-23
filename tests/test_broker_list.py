@@ -7,7 +7,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from fuck_data_brokers import addresses, cli, clock, commands, errors, laws, mcp_server, pages, person, records, registry, roster, storage, templates, tracker
+from fuck_data_brokers import addresses, cli, clock, commands, coverage, errors, laws, mcp_server, pages, person, records, registry, replies, roster, storage, templates, tracker
 
 from .support import FdbCase, REGISTRY
 
@@ -115,19 +115,24 @@ class BrokerListTests(FdbCase):
             self.assertRegex(entry['evidence'], r'^https://', entry['name'] + ' says where it was read')
             self.assertTrue(set(entry.get('only', [])) <= set(laws.PLACES), entry['name'])
             if 'eu' in entry.get('only', []):
-                self.assertIn('spain', entry['only'], entry['name'] + ': a broker that holds people of the EU is written to from Spain too')
+                for place in ('spain', 'austria'):
+                    self.assertTrue(laws.covers(place, entry), entry['name'])
+                    self.assertNotIn(place, entry['only'], 'EU-wide entries need only the shared choice')
             if 'us_other' in entry.get('only', []):
                 self.assertLessEqual(set(laws.US_PLACES), set(entry['only']), entry['name'] + ': a broker for "another US state" is written to from every US place')
             self.assertIn(entry.get('business', True), (True,), entry['name'] + ': "business" is true or absent')
         found = registry.read_more()
         self.assertEqual(len(found), len(shipped))
-        local = {key for key, broker in found.items() if broker.get('only') == ['eu', 'spain'] and broker['email'] and not broker.get('business')}  # work-contact sellers wait for "business on"
+        local = {key for key, broker in found.items() if broker.get('only') == ['eu'] and broker['email'] and not broker.get('business')}  # work-contact sellers wait for "business on"
         self.assertTrue(local)
         self.person('california')
         roster.take(self.state, found)
         self.assertFalse(local & {r['broker'] for r in tracker.prepare(self.state, 9999) + tracker.prepare_forms(self.state, 9999)}, 'someone in California is never made to write to them')
         person.set_profile(self.state, 'Avery Exampleton', 'avery@example.com', 'Sampleville', '', 'Austria', 'eu')
-        self.assertEqual(local & {r['broker'] for r in tracker.prepare(self.state, 9999)}, local, 'someone in the European Union is')
+        # A narrower verified market takes priority over an older EU-wide scope.
+        self.assertEqual(local & {r['broker'] for r in tracker.prepare(self.state, 9999)}, local - {'more-yasni'})
+        self.state['profile']['country'] = 'Germany'
+        self.assertEqual([r['broker'] for r in tracker.prepare(self.state, match='yasni GmbH')], ['more-yasni'])
 
     def test_a_letter_sent_to_a_mailbox_found_dead_goes_again_to_the_address_found(self):
         # Issue 173: someone who wrote to AmeriList's registry mailbox before the list knew it is the wrong one gets the same
@@ -167,16 +172,32 @@ class BrokerListTests(FdbCase):
         looked_at = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['looked_at']
         self.assertFalse([name for name in looked_at if name.startswith('Thryv Australia')], 'checked, then added: not both')
 
-    def test_spain_includes_eu_brokers_without_expanding_other_eu_requests(self):
-        for place, expected in (('spain', {'both', 'local'}), ('eu', {'both'})):
+    def test_eu_choices_share_brokers_but_keep_local_entries_separate(self):
+        for place, expected in (('spain', {'eu', 'es'}), ('austria', {'eu', 'at'}), ('eu', {'eu'}), ('switzerland', set())):
             with self.subTest(place=place):
                 state = storage.load()
                 person.set_profile(state, 'Avery Exampleton', 'avery@example.com', 'Sampleville', '', '', place)
-                state['brokers'] = {
-                    'both': {'name': 'Shared', 'email': 'shared@example.com', 'only': ['eu', 'spain']},
-                    'local': {'name': 'Local', 'email': 'local@example.com', 'only': ['spain']},
-                }
+                for key, scope in (('eu', 'eu'), ('es', 'spain'), ('at', 'austria')):
+                    state['brokers'][key] = {'name': key, 'email': key + '@example.com', 'only': [scope]}
+                    state['brokers'][key + '-form'] = {'name': key + ' form', 'email': '', 'only': [scope], 'rights_url': 'https://example.com/' + key}
                 self.assertEqual({r['broker'] for r in tracker.prepare(state)}, expected)
+                self.assertEqual({r['broker'] for r in tracker.prepare_forms(state)}, {key + '-form' for key in expected})
+
+    def test_changing_eu_country_keeps_shared_drafts_and_drops_local_ones(self):
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.com', '', '', '', 'spain')
+        self.state['brokers'] = {
+            'shared': {'name': 'Shared', 'email': '', 'only': ['eu'], 'rights_url': 'https://example.com/form'},
+            'old': {'name': 'Cached', 'email': 'old@example.com', 'only': ['eu', 'spain']},
+            'local': {'name': 'Local', 'email': 'local@example.com', 'only': ['spain']},
+        }
+        tracker.prepare(self.state)
+        form = tracker.prepare_forms(self.state)[0]
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.com', '', '', '', 'austria')
+        tracker.redraft(self.state)
+        self.assertCountEqual([(r['broker'], r['law']) for r in self.state['requests'].values()], [('shared', 'at_gdpr'), ('old', 'at_gdpr')])
+        roster.take(self.state, {'shared': {'name': 'Shared', 'email': 'shared@example.com', 'only': ['eu']}})
+        self.assertNotIn('via', form)
+        self.assertEqual({m['to'] for m in records.unsent(self.state)}, {'shared@example.com', 'old@example.com'})
 
     def test_spanish_sellers_from_issue_169(self):
         registry.MORE_LIST = self.more
@@ -191,9 +212,9 @@ class BrokerListTests(FdbCase):
                    ('more-brekiadata-s-l', 'brekiadata.com'), ('more-infoempresa-europa-s-l', 'infoempresa.com'))  # sole traders and executives
         for (key, domain), business in [(pair, False) for pair in people] + [(pair, True) for pair in at_work]:
             self.assertEqual(found[key], bundled[key], key)
-            self.assertEqual((found[key]['email'].partition('@')[2], found[key]['only'], found[key].get('business', False)), (domain, ['eu', 'spain'], business), key)
+            self.assertEqual((found[key]['email'].partition('@')[2], found[key]['only'], found[key].get('business', False)), (domain, ['eu'], business), key)
         self.assertEqual(found['more-zinkdirect-s-l'], bundled['more-zinkdirect-s-l'])
-        self.assertEqual(found['more-zinkdirect-s-l']['only'], ['argentina', 'chile', 'eu', 'mexico', 'spain'], 'its lists cover Spain and the Latin American countries it names')
+        self.assertEqual(found['more-zinkdirect-s-l']['only'], ['argentina', 'chile', 'eu', 'mexico'], 'its lists cover Spain and the Latin American countries it names')
         self.assertEqual(found['more-infoempresa-europa-s-l']['request_subject'], 'Protección de Datos')
         looked_at = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['looked_at']
         self.assertNotIn('Iberinform Internacional', looked_at, 'checked, then added: not both')
@@ -220,6 +241,59 @@ class BrokerListTests(FdbCase):
         self.assertEqual(found['more-latch-media']['request_subject'], 'Information Request')
         looked_at = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['looked_at']
         self.assertNotIn('192.com Ltd', looked_at, 'checked, then added: not both')
+
+    def test_india_and_nepal_sellers(self):
+        registry.MORE_LIST = self.more
+        bundled = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        found = registry.read_more()
+        for key, domain in (('more-b2b-datamart', 'b2bdata.co.in'), ('more-datavanta', 'datavanta.in'),
+                            ('more-india-biz-data', 'indiabizdata.com'), ('more-leadsetu', 'leadsetu.io')):
+            self.assertEqual(found[key], bundled[key], key)
+            self.assertEqual((addresses.email_domain(found[key]['website'].replace('https://', 'x@').replace('www.', '')), found[key]['only'], found[key].get('business', False)), (domain, ['india'], True), key)
+        self.assertEqual(found['more-leadsetu']['email'].partition('@')[0], 'contact', 'the grievance address its own pages give')
+        self.assertEqual(found['more-datavanta']['email'], '', 'datavanta.in takes no mail, so its form is the route')
+        techsalerator = found['more-techsalerator']
+        self.assertEqual(techsalerator, bundled['more-techsalerator'])
+        self.assertEqual((techsalerator['email'].partition('@')[2], techsalerator['only'], techsalerator.get('business', False)), ('techsalerator.com', ['bhutan', 'nepal', 'thailand'], False))
+        self.assertEqual(techsalerator['rights_url'], 'https://techsalerator.com/dont-sell-my-data')
+        for key in ('more-b2b-datamart', 'more-datavanta', 'more-india-biz-data', 'more-leadsetu'):
+            self.assertIn(key, coverage.reviewed('IN'), key)
+        self.assertIn('more-techsalerator', coverage.reviewed('NP'))
+        self.assertIn('more-techsalerator', coverage.reviewed('BT'))
+        looked_at = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['looked_at']
+        for name in ('Sulekha', 'IndiaMART', 'CIB Nepal', 'Nepal Yellow Pages', 'NepalYP (Nepal Business Directory)', 'BizDire Nepal', 'NepaIndex', 'Birauta.com'):
+            self.assertIn(name, looked_at)
+        self.assertNotIn('Techsalerator', looked_at, 'checked, then added: not both')
+
+    def test_thailand_sellers(self):
+        registry.MORE_LIST = self.more
+        bundled = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        found = registry.read_more()
+        for key, domain, mailbox, business in (('more-dataleadsupply', 'dataleadsupply.com', 'support', False), ('more-frescodata', 'frescodata.com', 'legal', True)):
+            self.assertEqual(found[key], bundled[key], key)
+            self.assertEqual((found[key]['email'].partition('@')[2], found[key]['email'].partition('@')[0], found[key]['only'], found[key].get('business', False)), (domain, mailbox, ['thailand'], business), key)
+        ssbase = found['more-ss-base-albaly-group']
+        self.assertEqual(ssbase, bundled['more-ss-base-albaly-group'])
+        self.assertEqual((ssbase['email'].partition('@')[2], ssbase['email'].partition('@')[0], ssbase['only'], ssbase.get('business')), ('albaly.jp', 'corporate_sales', ['thailand'], True), 'the contact its deletion page and privacy policy give')
+        self.assertEqual(found['more-techsalerator']['only'], ['bhutan', 'nepal', 'thailand'])
+        self.assertEqual(found['more-latest-mailing-database']['only'], ['bhutan', 'thailand'])
+        for key in ('more-dataleadsupply', 'more-frescodata', 'more-ss-base-albaly-group', 'more-techsalerator', 'more-latest-mailing-database'):
+            self.assertIn(key, coverage.reviewed('TH'), key)
+        looked_at = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['looked_at']
+        for name in ('Results Management Group (RMG Thailand)', 'B2C Email List (b2cemaillist.com)', 'Luna Park Media', 'Companydatabase', 'Marketing Expert 1', 'WaveLeads'):
+            self.assertIn(name, looked_at)
+
+    def test_bhutan_seller(self):
+        registry.MORE_LIST = self.more
+        bundled = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        found = registry.read_more()
+        key = 'more-latest-mailing-database'
+        self.assertEqual(found[key], bundled[key])
+        self.assertEqual((found[key]['email'].partition('@')[2], found[key]['email'].partition('@')[0], found[key]['only'], found[key].get('business', False)),
+                         ('latestdatabase.com', 'remove', ['bhutan', 'thailand'], False), 'it sells consumer records for Thailand too, so it is not left off as a work-contact seller')
+        self.assertEqual(found[key]['rights_url'], 'https://www.latestdatabase.com/opt-out')
+        self.assertIn(key, coverage.reviewed('BT'))
+        self.assertNotIn(key, coverage.reviewed('NP'))
 
     def test_publicrecords_takes_email_and_keeps_its_listing_removal_form(self):
         registry.MORE_LIST = self.more
@@ -250,7 +324,7 @@ class BrokerListTests(FdbCase):
                 ('AddressPoint AB', 'Dun & Bradstreet Czech', 'Dun & Bradstreet Slovakia', 'Infoservice i Kalmar', 'SUPEReROI', 'TSmedia'))}
         self.assertEqual(len(keys), 5)
         for key in keys:
-            self.assertEqual(listed[key]['only'], ['eu', 'spain'])  # and from Spain, which shares the GDPR
+            self.assertEqual(listed[key]['only'], ['eu'])
             self.assertEqual(bundled[key], listed[key])
         self.person('california')
         roster.take(self.state, {key: listed[key] for key in keys})
@@ -686,8 +760,99 @@ class BrokerListTests(FdbCase):
             mcp_server.call_tool('fdb_import_brokers', {})
             self.assertEqual(gather.call_count, 2, 'loading the list on purpose loads it once, not once more first')
 
+    def test_identifier_brokers_have_manual_steps_instead_of_letters_or_form_sheets(self):
+        registry.MORE_LIST = self.more
+        keys = {'ca-1066', 'ca-1174', 'ca-1186', 'ca-1350', 'ca-1358', 'ca-1624', 'more-kinesso-uk-services'}
+        raw = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        fixes = registry.corrections()
+        self.assertFalse(keys.intersection(registry.usable(raw)))
+        self.assertFalse(keys.intersection(registry.read_more()))
+        self.assertFalse(keys.intersection(fixes['found']))
+        # If California drops a registration, Oregon and Texas can each become the first listing.
+        aliases = {k: dict(v, same_as='') for k, v in raw.items() if v.get('same_as') in keys}
+        self.assertEqual(set(aliases), {'or-data-00220', 'tx-20240020', 'or-data-00425', 'tx-20260038', 'or-data-00168', 'tx-20240045'})
+        self.assertEqual(registry.usable(aliases), {})
+
+        self.person('uk')
+        storage.save(self.state)
+        steps = mcp_server.call_tool('fdb_more', {})['steps']
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(['more']), 0)
+        elsewhere = person.more({'profile': {'place': 'other'}})
+        for key in keys:
+            entry = fixes['left_out'][key]
+            page = entry['rights_url']
+            self.assertTrue(page.startswith('https://'))
+            self.assertEqual(sum(page in line and entry['name'] in line for line in steps), 1)
+            self.assertEqual(output.getvalue().count(page), 1)
+            self.assertEqual(any(page in line for line in elsewhere), key != 'more-kinesso-uk-services')
+        self.assertEqual(storage.load()['requests'], {})
+
+    def test_identifier_broker_refresh_keeps_receipts_and_retires_old_mail_and_forms(self):
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.org', '', '', '', 'other')
+        old = {key: {'name': name, 'email': 'privacy@' + key + '.example.com', 'website': 'https://example.com'}
+               for key, name in [('ca-1066', 'Magnite'), ('tx-20240020', 'Magnite TX'), ('ca-1358', 'Dstillery'), ('ca-2', 'Ordinary')]}
+        old['ca-1186'] = {'name': 'Connatix', 'email': '', 'rights_url': 'https://example.com/requests'}
+        roster.take(self.state, old)
+        letters = {r['broker']: r for r in tracker.prepare(self.state)}
+        form, = tracker.prepare_forms(self.state)
+        sent, alias = letters['ca-1066'], letters['tx-20240020']
+        tracker.mark_sent(self.state, [sent['ref'], alias['ref']])
+        sent['due_at'] = 1
+        self.assertEqual(len(tracker.chase(self.state)['reminders']), 1)
+        send_page, forms_page = Path(pages.write_send_page(self.state)), Path(pages.write_forms_page(self.state))
+        registry.MORE_LIST = self.more
+        updated = {**old, 'tx-20240020': dict(old['tx-20240020'], same_as='ca-1066')}
+        with mock.patch.object(registry, 'gather', return_value=({'brokers': updated}, [])):
+            roster.keep_current(self.state)
+        storage.save(self.state)
+        self.assertNotIn(form['ref'], self.state['requests'])
+        self.assertNotIn(letters['ca-1358']['ref'], self.state['requests'])
+        self.assertNotIn(form['ref'], forms_page.read_text(encoding='utf-8'))
+        self.assertNotIn(sent['ref'], send_page.read_text(encoding='utf-8'))
+        self.assertEqual([item['ref'] for item in tracker.send_queue(self.state, 20)], [letters['ca-2']['ref']])
+        self.assertFalse(self.state['mail'])
+        self.assertFalse(tracker.chase(self.state)['reminders'])
+        self.assertEqual(tracker.status(self.state)['overdue'], 0)
+        self.assertIsNone(replies.read_reply(self.state, sent['ref'], 'Please send a copy of your government-issued photo ID.')['answer'])
+        self.assertEqual(replies.read_reply(self.state, sent['ref'], 'We have deleted your personal information.')['kind'], 'done')
+        self.assertEqual(sent['state'], 'done')
+        self.assertIn(alias['ref'], self.state['requests'])
+        for request in (sent, alias):
+            request.update(state='done', sent_at=clock.now() - (tracker.AGAIN_DAYS + 1) * clock.DAY)
+        self.assertEqual(tracker.prepare(self.state, match='Magnite'), [])
+        self.assertEqual(tracker.prepare_forms(self.state), [])
+        self.assertFalse(self.state['mail'])
+
+    def test_local_exclusions_apply_even_if_the_registry_refresh_fails(self):
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.org', '', '', '', 'eu')
+        ordinary = 'more-arnold-demmerer-partner'
+        old = {ordinary: {'name': 'Former listing', 'email': 'privacy@former.example.com'},
+               'ca-1174': {'name': 'Hivestack', 'email': 'privacy@ads.example.com', 'website': 'https://ads.example.com'}}
+        roster.take(self.state, old)
+        letters = {r['broker']: r for r in tracker.prepare(self.state)}
+        sent = letters['ca-1174']
+        tracker.mark_sent(self.state, [sent['ref']])
+        replies.read_reply(self.state, sent['ref'], 'Deletion requests are not processed through this inbox. Please use our online form at https://ads.example.com/privacy.')
+        self.assertEqual(records.forms_waiting(self.state), [sent])
+        registry.MORE_LIST = self.more
+        self.assertNotIn(ordinary, registry.read_more())
+        self.assertNotIn('identifier_step', registry.corrections()['left_out'][ordinary])
+        with mock.patch.object(registry, 'gather', side_effect=OSError('offline')):
+            roster.keep_current(self.state)
+        self.assertTrue(roster.outdated(self.state), 'the next run still needs to refresh')
+        self.assertNotIn(ordinary, self.state['brokers'])
+        self.assertFalse(records.unsent(self.state))
+        self.assertFalse(records.forms_waiting(self.state))
+        self.assertIn(sent['ref'], self.state['requests'])
+        self.assertIn('off the list', roster.find_brokers(self.state, 'Hivestack')['brokers'][0]['status'])
+        with self.assertRaisesRegex(errors.Oops, 'off the list'):
+            tracker.form_problem(self.state, sent['ref'], 'broken')
+        with self.assertRaisesRegex(errors.Oops, 'off the list'):
+            tracker.form_demands_id(self.state, sent['ref'])
+
     def test_a_letter_waiting_for_a_company_now_reached_only_by_its_page_becomes_its_form_sheet(self):
-        """Connatix answered that it holds cookie IDs only and cannot match a named person; its page is the way in."""
+        """A company that accepts a named request through its form can still receive a form sheet."""
         person.set_profile(self.state, 'Avery Exampleton', 'avery@example.org', '', '', '', 'other')
         listed = {'ca-1': {'name': 'Cookie Only LLC', 'email': 'privacy@cookie.example.com', 'website': 'www.other.example.com', 'rights_url': 'www.other.example.com;'},
                   'ca-2': {'name': 'Ordinary Broker LLC', 'email': 'privacy@ordinary.example.com', 'website': '', 'rights_url': ''}}
@@ -704,18 +869,42 @@ class BrokerListTests(FdbCase):
         self.assertIn('https://portal.cookie.example.com/data-rights-request', Path(pages.write_forms_page(self.state)).read_text(encoding='utf-8'))
 
     def test_a_company_that_takes_requests_only_on_its_own_page_is_never_mailed(self):
-        """Read on each company's own pages: three take requests through their form or by phone and name no address for
-        them, and one registry address is a named person's mailbox while the privacy policy gives the privacy team's."""
+        """Follow the company's published request methods, even if a registry lists another mailbox."""
         registry.MORE_LIST = self.more
         fixes, bundled = registry.corrections(), json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
         listed = registry.usable(bundled)
-        for key in ('ca-1026', 'ca-1248', 'ca-1439'):
+        for key in ('ca-1026', 'ca-1248', 'ca-1427', 'ca-1439'):
             self.assertIn(bundled[key]['email'], fixes['dead'], 'the shipped list keeps what the registry says; the fix sits beside it')
             self.assertEqual(listed[key]['email'], '')
             self.assertTrue(addresses.form_url(listed[key]).startswith('https://'), 'its own page is the way in')
         self.assertEqual(listed['ca-1248']['rights_url'], fixes['found']['ca-1248']['rights_url'])
+        self.assertEqual(addresses.form_url(listed['ca-1427']), 'https://consumer.risk.lexisnexis.com/privacy')
+        self.assertTrue(listed['ca-1165']['email'], 'the separate RELX listing still has its own address')
+        self.assertTrue(listed['or-data-00470']['email'], 'Waypoint accepts email directly from the person')
         self.assertIn(bundled['ca-1194']['email'], fixes['dead'])
         self.assertEqual(listed['ca-1194']['email'], fixes['found']['ca-1194']['email'])
+
+    def test_a_reported_company_whose_domain_takes_no_mail_is_reached_through_its_form(self):
+        """Canada Pages publishes no mail server, and its removal page has a form. The address its page shows stays in the
+        entry as read; the fix in "dead" sends people to the form instead of a mailbox that cannot receive the letter."""
+        registry.MORE_LIST = self.more
+        fixes, bundled = registry.corrections(), json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        self.assertIn(bundled['more-canada-pages']['email'], fixes['dead'])
+        listed = registry.usable(bundled)['more-canada-pages']
+        self.assertEqual(listed['email'], '')
+        self.assertEqual(addresses.form_url(listed), 'https://www.canadapages.com/remove-info.php')
+
+    def test_a_registry_mailbox_kept_for_legal_process_gives_way_to_the_privacy_one(self):
+        """Issue 245: the mailbox California and Texas list for Whitepages answers that it takes only legal process and that
+        removal requests are not processed there. Whitepages' Consumer Privacy Rights page names another address for deletion
+        and opt-out requests, and both registry copies give way to it."""
+        registry.MORE_LIST = self.more
+        fixes, bundled = registry.corrections(), json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        for key in ('ca-1170', 'tx-20240174'):
+            self.assertIn(bundled[key]['email'], fixes['dead'], 'the shipped list keeps what the registry says; the fix sits beside it')
+        listed = registry.usable(bundled)['ca-1170']
+        self.assertEqual((listed['email'], listed['rights_url']), (fixes['found']['ca-1170']['email'], fixes['found']['ca-1170']['rights_url']))
+        self.assertTrue(listed['email'].startswith('privacyrequest@'))
 
     def test_two_companies_with_one_name_keep_their_own_letters(self):
         # Issue 112: "Brand New Broker GmbH" boils down like Oregon's "Brand New Broker LLC". Joined, the LLC's letter would
@@ -789,6 +978,35 @@ class BrokerListTests(FdbCase):
                 self.assertTrue(fix.get('email') or addresses.web_address(fix.get('rights_url')), key + ' gives an address or a page')
             for key, fix in shipped.get('same', {}).items():
                 self.assertIn(fix['as'], bundled, key)
+
+    def test_agile_education_is_written_to_at_its_opt_out_mailbox(self):
+        """PR #267: Oregon's address would win otherwise, and a refresh of the list would bring it back."""
+        registry.MORE_LIST = self.more
+        raw = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        entries = {key: raw[key] for key in ('ca-1501', 'or-data-00432')}
+        ready = registry.usable(entries)
+        self.assertEqual(list(ready), ['ca-1501'])
+        self.assertEqual(ready['ca-1501']['email'], raw['ca-1501']['email'])
+        self.assertEqual(addresses.form_url(ready['ca-1501']), 'https://personalinforequest.agile-ed.com/')
+
+    def test_recruitbot_uses_its_published_privacy_mailbox_and_removal_form(self):
+        registry.MORE_LIST = self.more
+        raw = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        entries = {key: raw[key] for key in ('ca-1337', 'tx-20260057')}
+        ready = registry.usable(entries)
+        self.assertEqual(list(ready), ['ca-1337'])
+        broker = ready['ca-1337']
+        self.assertEqual(broker['email'], entries['tx-20260057']['email'])
+        self.assertEqual(addresses.email_domain(broker['email']), 'recruitbot.com')
+        self.assertEqual(addresses.form_url(broker), 'https://recruitbot.com/request-for-removal-form/')
+        # Changing a working mailbox must not resend an existing request.
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.org', '', '', '', 'other')
+        roster.take(self.state, {'ca-1337': entries['ca-1337']})
+        letter = tracker.prepare(self.state, 1)[0]
+        tracker.mark_sent(self.state, [letter['ref']])
+        roster.take(self.state, ready)
+        self.assertEqual((letter['state'], records.unsent(self.state)), ('sent', []))
+        self.assertEqual(self.state['brokers']['ca-1337']['email'], broker['email'])
 
     def test_33across_keeps_one_listing_and_its_mailbox_with_the_deletion_form(self):
         registry.MORE_LIST = self.more
@@ -937,3 +1155,24 @@ class BrokerListTests(FdbCase):
         self.assertEqual(len(tracker.prepare(self.state, 100)), 11, 'put back, they get letters again')
         with self.assertRaises(errors.Oops):
             roster.skip_brokers(self.state, '  ')
+
+    def test_a_broker_skipped_after_it_asked_for_its_form_leaves_the_forms_page_from_issue_244(self):
+        # A broker that answered "use our form" and was then skipped stayed on the forms page and in every count of
+        # waiting forms. Its request and history stay; only the form stops waiting for you, and comes back on undo.
+        request = self.sent_request()
+        name = self.state['brokers'][request['broker']]['name']
+        self.assertEqual(replies.read_reply(self.state, request['ref'], 'Please submit your request through our web form.')['kind'], 'use_form')
+        self.assertEqual([r['ref'] for r in records.forms_waiting(self.state)], [request['ref']])
+        roster.skip_brokers(self.state, name)
+        kept = self.state['requests'][request['ref']]
+        self.assertEqual((kept['state'], bool(kept['sent_at']), bool(kept['log'])), ('form', True, True), 'the history is kept')
+        self.assertEqual(records.forms_waiting(self.state), [])
+        self.assertNotIn(request['ref'], Path(pages.write_forms_page(self.state)).read_text(encoding='utf-8'))
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            commands.forms_hint(self.state)
+        self.assertNotIn('Forms waiting', said.getvalue())
+        storage.save(self.state)
+        self.assertNotIn(request['ref'], json.dumps(mcp_server.call_tool('fdb_forms', {})))
+        roster.skip_brokers(self.state, name, undo=True)
+        self.assertEqual([r['ref'] for r in records.forms_waiting(self.state)], [request['ref']])
+        self.assertIn(request['ref'], Path(pages.write_forms_page(self.state)).read_text(encoding='utf-8'))

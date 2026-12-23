@@ -2,35 +2,43 @@
 
 import argparse
 import sys
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 
-from . import commands, errors, mcp_server, menu, prompts, registry, replies, roster, simplelogin, storage, tracker
+from . import commands, errors, mcp_server, menu, prompts, regions, registry, replies, roster, simplelogin, storage, tracker
 
 
 # Every command: its name, what it does, and what it takes.
 COMMANDS = [
+    ('optout', 'print a blank opt-out to copy and edit, without a profile or any sending', [
+        ('region', dict(choices=['cn', 'hk', 'mo', 'tw', 'general'], help='mainland China, Hong Kong, Macao, Taiwan, or general if unsure which law applies')),
+        ('--lang', dict(choices=['zh-Hans', 'zh-Hant', 'en', 'pt'], help='defaults to Simplified Chinese for cn, Traditional Chinese for hk/mo/tw, English for general. Portuguese for mo/general')),
+        ('--kind', dict(choices=['marketing', 'removal', 'profile', 'followup', 'verify', 'listing', 'device'], default='marketing', help='marketing by default. Use removal for deletion or profile for a work contact listing. Listing and device are for cn only'))]),
     ('setup', 'tell it who you are or configure mail', [
         ('--mail', dict(choices=['smtp', 'bridge', 'graph', 'gmail', 'clear'], help='configure SMTP and IMAP, Proton Mail Bridge or OAuth, or clear saved settings')),
         ('--simplelogin', dict(metavar='auto|ID|off', help='send through a new SimpleLogin alias per broker, a specific alias ID, or switch off')),
         ('--remember', dict(action='store_true', help='save mail credentials in the system password manager'))]), ('brokers', 'download the public list of data brokers', []),
     ('add', 'add one broker by hand', [('name', {}), ('email', {}), ('website', dict(nargs='?', default=''))]),
-    ('letters', 'write deletion letters as drafts', [('--limit', dict(type=int, default=20)), ('--match', dict(default='', help='only brokers whose name contains this text')), ('--everything', dict(action='store_true', help='for a platform you name with --match: ask for all of it, your account included'))]),
+    ('letters', 'write deletion letters as drafts', [('--limit', dict(type=int, default=20)), ('--match', dict(default='', help='only brokers whose name contains this text')), ('--registered', dict(action='store_true', help='only brokers on a government registry, for this run')), ('--my-number', dict(action='store_true', help='prompt for your own phone number for HKJunkCall or Whoscall only')), ('--everything', dict(action='store_true', help='for a platform you name with --match: ask for all of it, your account included'))]),
     ('apps', 'social media, shops and big tech (app-*): view their pages, or turn app-* emails off/on', [('text', dict(nargs='?', default='', help='part of a platform name, or "off" / "on" to toggle avoiding new app-* letters and forms')), ('--off', dict(action='store_true', help='avoid all app-* platforms: never draft new letters or forms for any app-* entry')), ('--on', dict(action='store_true', help='allow app-* platforms when named with --match'))]),
     ('telecom', 'your phone company in the US or Canada: stop it selling, sharing and marketing with your data', [('text', dict(nargs='?', default='', help='your carrier or brand, such as Bell or Visible; leave out to see them all')),
                                                                                                   ('--phone', dict(default=None, help='the phone number you have with it')), ('--drop', dict(action='store_true', help='it is not yours: write nothing new to it'))]),
-    ('find', 'look through the broker list by name', [('text', dict(nargs='?', default=''))]),
+    ('optout-all', 'review brokers with documented coverage where you live and send or save together', [
+        ('--preview', dict(action='store_true', help='show destinations and remaining steps without saving or sending'))]),
+    ('control', 'open a reviewed browser control or call instructions for your location', [('name', {})]),
+    ('find', 'look through the broker list by name', [('text', dict(nargs='?', default='')), ('--registered', dict(action='store_true', help='only brokers on a government registry, for this run'))]),
     ('list', 'every request on one line, with the broker\'s own number for it', [('text', dict(nargs='?', default='', help='only companies whose name contains this text')), ('--page', dict(type=int, default=1)),
                                                                               ('--hide', dict(action='store_true', help='leave out the companies and their numbers, to share the list')),
                                                                               ('--html', dict(action='store_true', help='write every request to status.html in the outbox, to read in a browser')),
                                                                               ('--theirs', dict(nargs=2, metavar=('REF', 'NUMBER'), help='note the broker\'s own number for a request by hand'))]),
     ('skip', 'never write to brokers whose name contains this text; with a req-... reference, leave out the broker of an unsent first letter, or set aside what waits to go for that request (REF:LABEL for one of several)', [('text', {}), ('--undo', dict(action='store_true', help='stop skipping them'))]),
     ('business', 'companies that sell work contacts: off unless you turn it on', [('switch', dict(nargs='?', default='', choices=['', 'on', 'off']))]),
+    ('registered', 'write only to brokers on a government registry: off unless you turn it on; for one run, add --registered to find, letters or forms', [('switch', dict(nargs='?', default='', choices=['', 'on', 'off'], help='on: registered brokers only, from now on. off: all of them. Leave it out to see which it is'))]),
     ('noid', 'a form demanded your ID: carry the request on without it', [('ref', {})]),
     ('formproblem', 'draft a follow-up for a broken form or verification link, decline extra details, or resume a form on hold',
      [('ref', {}), ('reason', dict(choices=['broken', 'details', 'retry']))]),
     ('checkform', 'read the fields a page marks as required, without testing submission', [('ref', {}), ('url', dict(nargs='?', default='', help='another page of their form, if the one on record is wrong'))]),
     ('send', 'send the drafts from your own mailbox', [('--limit', dict(type=int, default=20))]),
-    ('forms', 'brokers with no email: their form and your details, ready to paste', [('--limit', dict(type=int, default=10)), ('--match', dict(default='', help='only brokers whose name contains this text'))]),
+    ('forms', 'brokers with no email: their form and your details, ready to paste', [('--limit', dict(type=int, default=10)), ('--match', dict(default='', help='only brokers whose name contains this text')), ('--registered', dict(action='store_true', help='only brokers on a government registry, for this run'))]),
     ('update-list', '(maintainers) write the bundled brokers.json', [('file', dict(nargs='?', default=str(registry.BUNDLED_LIST))), ('--from', dict(dest='files', action='append', default=[], metavar='KEY=FILE', help='a registry file downloaded by hand, for example or=oregon.csv'))]),
     ('sent', 'record that you sent drafts yourself', [('refs', dict(nargs='+', help='references, or "all"; REF:LABEL when several emails wait for one request'))]),
     ('reply', 'read a broker reply and get your answer', [('ref', dict(nargs='?', help='the req-... reference; leave out if the reply contains it')), ('file', dict(nargs='?', help='file with the reply text; otherwise paste it'))]),
@@ -40,12 +48,14 @@ COMMANDS = [
     ('inbox', 'read the brokers\' replies straight from your own mailbox; it only looks', []),
     ('update', 'which version this is, and how to get a newer one; it changes nothing itself', []),
     ('password', 'is a password of yours in a known leak? only 5 characters of its fingerprint leave your computer', []),
-    ('status', 'where things stand', []), ('more', 'free official steps beyond brokers, for where you live', []), ('mcp', 'run as an MCP server for your AI', []),
+    ('status', 'where things stand', []), ('more', 'free privacy steps and links for brokers that use browser or device IDs', []), ('mcp', 'run as an MCP server for your AI', []),
 ]
 
 
 # What `COMMAND --help` adds below the options. Issue 174: a mail rule can file replies away from INBOX.
-EPILOGS = {'inbox': 'Over IMAP it reads INBOX and the folder your server marks as junk (spam). To read other folders instead, set FDB_IMAP_FOLDERS to their names, comma separated, '
+EPILOGS = {'optout': 'Replace the brackets in your own copy. Contact only a verified recipient. For a professional profile, see '
+                     'https://www.arounddeal.com/remove-profile or https://www.lusha.com/privacy-center/request-removal/ . Review the verification requirements before sharing details.',
+           'inbox': 'Over IMAP it reads INBOX and the folder your server marks as junk (spam). To read other folders instead, set FDB_IMAP_FOLDERS to their names, comma separated, '
                     'for example INBOX,Brokers. A name your mailbox does not have is reported. Microsoft Graph and Gmail sign-in read the Inbox only.'}
 
 
@@ -66,6 +76,20 @@ def run_cli(argv=None):
         for flag, options in takes:
             command.add_argument(flag, **options)
     args = parser.parse_args(argv)
+    if args.command == 'optout':
+        from . import optouts
+        try:
+            subject, body = optouts.template(args.region, args.lang, args.kind)
+        except ValueError as problem:
+            parser.error(str(problem))
+        # A Windows pipe can use a legacy code page. Keep redirected copies in
+        # UTF-8 without changing the encoding of the user's console or later runs.
+        message = subject + '\n\n' + body + '\n'
+        if hasattr(sys.stdout, 'buffer') and not sys.stdout.isatty():
+            sys.stdout.buffer.write(message.encode('utf-8'))
+        else:
+            sys.stdout.write(message)
+        return 0
     for stream in (sys.stdout, sys.stderr):  # a console that cannot print a broker's fancy apostrophe must not crash the tool
         reconfigure = getattr(stream, 'reconfigure', None)
         if reconfigure is None:  # redirected streams such as StringIO
@@ -85,8 +109,29 @@ def run_cli(argv=None):
         return 1
 
 
+@contextmanager
+def regional_output(state, force=False):
+    """Keep Chinese names intact when a Windows pipe uses a legacy encoding."""
+    output = sys.stdout
+    encoding = getattr(output, 'encoding', None)
+    if ((force or regions.region(state.get('profile'))) and encoding and not output.isatty()
+            and hasattr(output, 'reconfigure') and encoding.lower() not in ('utf-8', 'utf8')):
+        with suppress(ValueError):
+            output.reconfigure(encoding='utf-8')
+        try:
+            yield
+        finally:
+            with suppress(ValueError):
+                output.reconfigure(encoding=encoding)
+    else:
+        yield
+
+
 def run_command(args):
     state = storage.load()
+    if args.command == 'optout-all':
+        with regional_output(state, force=True):
+            return commands.attempt(lambda: commands.do_optout_all(state, args.preview))
     if args.command not in ('brokers', 'auto'):  # these two bring the list up to date themselves, and say what came new
         roster.keep_current(state)
     if args.command == 'setup' and args.simplelogin is not None:
@@ -98,11 +143,13 @@ def run_command(args):
     run = {
         'setup': lambda: commands.do_setup(state, args.mail, args.remember), 'brokers': lambda: commands.do_import(state), 'chase': lambda: commands.do_chase(state), 'status': lambda: prompts.show(tracker.status(state)), 'more': lambda: commands.do_more(state),
         'add': lambda: print('Added ' + roster.add_broker(state, args.name, args.email, args.website)),
-        'letters': lambda: commands.do_letters(state, args.limit, args.match, args.everything), 'apps': lambda: commands.do_apps(state, args.text, args.off, args.on), 'telecom': lambda: commands.do_telecom(state, args.text, args.phone, args.drop), 'find': lambda: commands.do_find(state, args.text), 'list': lambda: commands.do_list(state, args.text, args.page, args.hide, args.theirs, args.html), 'skip': lambda: commands.do_skip(state, args.text, args.undo),
-        'business': lambda: commands.do_business(state, args.switch), 'noid': lambda: commands.do_noid(state, args.ref), 'checkform': lambda: commands.do_checkform(state, args.ref, args.url), 'send': lambda: commands.do_send(state, args.limit), 'forms': lambda: commands.do_forms(state, args.limit, args.match),
+        'control': lambda: commands.do_control(state, args.name),
+        'letters': lambda: commands.do_letters(state, args.limit, args.match, args.everything, args.my_number, args.registered), 'apps': lambda: commands.do_apps(state, args.text, args.off, args.on), 'telecom': lambda: commands.do_telecom(state, args.text, args.phone, args.drop), 'find': lambda: commands.do_find(state, args.text, args.registered), 'list': lambda: commands.do_list(state, args.text, args.page, args.hide, args.theirs, args.html), 'skip': lambda: commands.do_skip(state, args.text, args.undo),
+        'business': lambda: commands.do_business(state, args.switch), 'registered': lambda: commands.do_registered(state, args.switch), 'noid': lambda: commands.do_noid(state, args.ref), 'checkform': lambda: commands.do_checkform(state, args.ref, args.url), 'send': lambda: commands.do_send(state, args.limit), 'forms': lambda: commands.do_forms(state, args.limit, args.match, args.registered),
         'formproblem': lambda: commands.do_form_problem(state, args.ref, args.reason),
         'sent': lambda: print('Marked as sent: ' + (', '.join(tracker.record_sent(state, args.refs)) or 'nothing')), 'reply': lambda: commands.do_reply(state, args.ref, args.file), 'auto': lambda: commands.do_auto(state, args.limit, args.send, args.inbox), 'inbox': lambda: commands.do_inbox(state),
         'teach': lambda: print('Learned. Rules you taught it: ' + str(replies.teach(state, args.kind, args.phrase)['rules_you_taught']) + '. Run "share" to give them to everyone.'),
         'share': lambda: print('\n'.join(replies.share(state)) or 'Nothing taught yet.'),
     }
-    return (commands.attempt(run[args.command]), storage.save(state))[0]
+    with regional_output(state):
+        return (commands.attempt(run[args.command]), storage.save(state))[0]
