@@ -74,7 +74,7 @@ DAEMONS = ('mailer-daemon', 'postmaster')
 # out with: both went to that broker only.
 # OneTrust, Forgetmenaut (fmnotify.com), DataGrail and datasubject.com often quote no reference, only the broker's name
 # ("On behalf of X", "A message from X"): such a notice is listed for you to read and changes nothing.
-PLATFORMS = ('trustsuperset.com', 'zendesk.com', 'atlassian.net', 'servicetitan.com', 'onetrust.com', 'fmnotify.com', 'datagrail.io', 'datasubject.com')
+PLATFORMS = ('trustsuperset.com', 'zendesk.com', 'atlassian.net', 'servicetitan.com', 'onetrust.com', 'fmnotify.com', 'datagrail.io', 'datasubject.com', 'transcend.io')
 # Hosts where a broker's page or form sits on a service many companies use. The service writes for all of them, so its
 # domain, or the broker's corner of it, is not the broker's own.
 HOSTED = ('saymine.io', 'termly.io', 'trustarc.eu', 'privacypillar.com', 'usepylon.com', 'slack.com', 'salesforce-sites.com', 'google.com')
@@ -98,8 +98,8 @@ def platform(sender):
     return any(under(addresses.plain_domain(sender), base) for base in PLATFORMS)
 
 
-# Replies it changed nothing for and that only the person can judge. A scheduled run may print to nobody, and each
-# message is read once, so these wait in the records until "inbox" shows them.
+# Replies it changed nothing for and that only the person can judge. A scheduled run may print to nobody, a run
+# can stop partway, and each message is read once, so these wait in the records until "inbox" shows them.
 LOOK = ('unconfirmed', 'stranger', 'unreadable', 'unclear')
 
 
@@ -242,6 +242,29 @@ def yours(profile, mine, sender):
     return sender in mine or bool(profile.get('alias_domain')) and sender.endswith('@' + profile['alias_domain'])
 
 
+def message_text(message):
+    """A mail as the reply rules read it: its subject, then its words, decoded and without HTML tags."""
+    part = message.get_body(('plain', 'html'))
+    body = part.get_content() if part else ''
+    return str(message['Subject'] or '') + '\n' + (html.unescape(re.sub(r'<[^<>]+>', ' ', body)) if part and part.get_content_subtype() == 'html' else body)[:replies.READ_LIMIT]
+
+
+def saved_reply(path):
+    """A reply saved to a file, as text. A mail program's .eml often holds its words in base64, and Windows PowerShell's
+    ">" writes UTF-16: read as plain UTF-8, either one was a reply nobody could make sense of."""
+    raw = path.read_bytes()
+    if path.suffix.lower() == '.eml':
+        try:
+            return message_text(email.message_from_bytes(raw, policy=email.policy.default))
+        except (LookupError, ValueError):  # a character set Python does not know: read it as it stands
+            pass
+    if raw[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        return raw.decode('utf-16', 'replace')
+    if b'\0' in raw:
+        raise errors.Oops('That file is not text, so it cannot be read. Save the email as .eml or .txt, or run "reply" with no file and paste it.')
+    return raw.decode('utf-8-sig', 'replace')
+
+
 def read_message(state, profile, sent, mine, seen, ref, how, raw, fallback=None):
     """What one downloaded message means for your requests: an item to list, or None for mail that is not about them."""
     message = email.message_from_bytes(raw, policy=email.policy.default)
@@ -273,7 +296,7 @@ def read_message(state, profile, sent, mine, seen, ref, how, raw, fallback=None)
     # again to a corrected address has not bounced. A server still trying ("Action: delayed") has not given up.
     if bounce and (broker.get('email') or '\0').lower() not in full:
         return None
-    text = str(message['Subject'] or '') + '\n' + (html.unescape(re.sub(r'<[^<>]+>', ' ', body)) if part and part.get_content_subtype() == 'html' else body)[:replies.READ_LIMIT]
+    text = message_text(message)
     actions = re.findall(r'^action:\s*([a-z]+)', full, re.M)
     if bounce and actions and 'failed' not in actions:
         return {'ref': ref, 'broker': broker['name'], 'kind': 'delayed', 'answer': None, 'meaning': 'Your mail server has not delivered the letter yet and is still trying. Nothing changed; if it gives up, that bounce will be read.'}
@@ -421,6 +444,7 @@ def inbox(state, password=None, connect=None, missing=None, interactive=False):
         if found:
             out.append(found)
 
+    finished = False
     first = min((r['sent_at'] for r in sent.values()), default=0)
     settings = mailsettings.load(profile)
     try:
@@ -431,6 +455,7 @@ def inbox(state, password=None, connect=None, missing=None, interactive=False):
                     pick = match_header(sender, subject, ident, arrived, thread)
                     if pick:
                         consume(pick, download())
+            finished = True
             return out
         host = imap_host(profile)
         options = mailsettings.endpoint(profile, 'IMAP')
@@ -468,10 +493,13 @@ def inbox(state, password=None, connect=None, missing=None, interactive=False):
                     raw = next((item[1] for item in box.fetch(number, '(BODY.PEEK[])')[1] if isinstance(item, tuple)), None)
                     if raw is not None:
                         consume(pick, raw)
+        finished = True
     except ssl.SSLCertVerificationError:
         raise errors.Oops(mailsettings.CERT_HELP) from None
     except imaplib.IMAP4.error as problem:
         raise errors.Oops('Your mailbox said no (' + str(problem)[:120] + '). It wants an app password, and mail-app access (IMAP) switched on in your email settings.')
     finally:  # mail already acted on stays recorded when a run stops partway; read again, a refusal would count twice
         state['read'] = sorted(seen)
+        if not finished:  # the caller never gets the list, and no later run reads this mail again
+            set_aside(state, out)
     return out

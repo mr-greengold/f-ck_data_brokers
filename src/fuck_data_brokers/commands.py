@@ -10,7 +10,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import VERSION, addresses, batch, cloudmail, coverage, errors, formcheck, inbound, laws, mailsettings, outbound, pages, person, prompts, records, regions, registry, replies, roster, storage, telecom, tracker
+from . import VERSION, addresses, batch, cloudmail, coverage, errors, formcheck, inbound, kinds, laws, mailsettings, outbound, pages, person, prompts, records, regions, registry, replies, roster, storage, telecom, templates, tracker
 
 
 def pick_place(default):
@@ -120,10 +120,27 @@ def do_setup(state, mail=None, remember=False):
         print('Use "optout-all --preview" to see brokers with evidence for your location and "optout-all" to review them together.')
     if rewritten:
         print(str(len(rewritten)) + ' letter' + 's' * (len(rewritten) != 1) + ' not sent yet now carry these details.')
+    if person.law_of(state) in templates.GERMAN_LAWS and not saved.get('language'):
+        print('Read German? German-speaking brokers can get their first letter in German: run "setup --language de".')
     if old['place'] == 'california':
         print('\n' + person.DROP_TIP)
     if mail:
         configure(saved, mail, remember)
+
+
+def do_language(state, language):
+    profile = person.need_profile(state)
+    if language == 'de' and person.law_of(state) not in templates.GERMAN_LAWS:
+        raise errors.Oops('The German letter is only for people who chose the European Union or Austria in setup. Letters for the place you chose stay as they are.')
+    profile.pop('language', None)
+    if language == 'de':
+        profile['language'] = language
+    rewritten = len(tracker.redraft(state))
+    # Said where the choice is made: a broker that answers in German is not read yet, and would get a reminder as if it had not answered.
+    print('First letters to German-speaking brokers are now written in German. Other brokers, reminders, answers and forms stay in English.\n'
+          'Most replies in German are not read yet. They are shown to you as unclear: read those yourself.' if language == 'de'
+          else 'First letters are no longer written in German.')
+    print(str(rewritten) + ' unsent letter' + 's' * (rewritten != 1) + ' written again.')
 
 
 def do_import(state):
@@ -202,7 +219,8 @@ def do_control(state, name):
     print('Check the result on the official service. No request was marked sent or completed.')
 
 
-def do_letters(state, limit=20, match=None, everything=False, my_number=False, registered=False):
+def do_letters(state, limit=20, match=None, everything=False, my_number=False, registered=False, kind=''):
+    kind = kinds.chosen(kind)
     if person.need_profile(state) and not state['brokers']:  # no list yet (the region menu can be left without one): get it now
         print('\nGetting the list of data brokers first...')
         roster.load_brokers(state)
@@ -228,7 +246,7 @@ def do_letters(state, limit=20, match=None, everything=False, my_number=False, r
         return prompts.read_prompt('Your number including ' + prefix + ' (hidden): ', secret=True)
 
     made = tracker.prepare(state, limit, match, everything=everything, confirm=confirm,
-                           my_number=ask_number if my_number else None, registered=registered)
+                           my_number=ask_number if my_number else None, registered=registered, kind=kind)
     if declined:
         print('\nNothing was written. Look the companies up with "find", skip any you do not want, then run "letters" again.')
         return
@@ -236,9 +254,13 @@ def do_letters(state, limit=20, match=None, everything=False, my_number=False, r
         print('\n' + name + ' is a phone company. It is written to only once you say it is yours, with the number you have with it: telecom "' + name + '"')
     if everything and made and not regions.region(state['profile']):
         print('\nYou asked for everything. A platform that gets one of these letters is asked to close your account and delete all of it. Download your data first: run "apps".')
+    if not made and limit == 0:
+        print('\nNothing was written: --limit 0 asks for no letters.')
+        return
     if not made:
-        scope = ' for this filter' if match else ''
+        scope = ' for this filter' if match or kind else ''
         print('\nNo new letters to write' + scope + '. Run "list" to see existing requests or "forms" for brokers without email.')
+        type_hint(state, kind, match)
         forms_hint(state)
         if regions.region(state['profile']):
             print(regions.TIP)
@@ -280,12 +302,14 @@ def do_letters(state, limit=20, match=None, everything=False, my_number=False, r
     print('\nTip: a separate free address just for this keeps their replies out of your real inbox.')
 
 
-def do_forms(state, limit=10, match='', registered=False):
+def do_forms(state, limit=10, match='', registered=False, kind=''):
+    kind = kinds.chosen(kind)
     if match and any(regions.exact(row, match.strip().lower()) for row in regions.manual(person.need_profile(state)['place'], match)):
         return do_find(state, match)
-    tracker.prepare_forms(state, limit, match, registered)
-    waiting = records.forms_waiting(state)
+    tracker.prepare_forms(state, limit, match, registered, kind)
+    waiting = [r for r in records.forms_waiting(state) if kinds.fits(r['broker'], state['brokers'][r['broker']], kind)]
     if not waiting:
+        type_hint(state, kind, match)
         if regions.region(state['profile']):
             print(regions.TIP)
             return
@@ -340,7 +364,7 @@ def review_all(review, preview=False):
             title += ' / ' + market
     print('\n' + title + ' - one-time regional opt-out')
     print('Coverage describes the market, not a match to your record. Use --preview to see sources.')
-    print('First emails, including work contacts (' + str(len(review['letters'])) + ')')
+    print('First emails (' + str(len(review['letters'])) + ')')
     for item in review['letters']:
         note = ' (needs your own number)' if item['number_required'] else ' (saved draft)' if item['ref'] else ''
         if item['includes_number']:
@@ -358,13 +382,16 @@ def review_all(review, preview=False):
         if review[key]:
             names = [row['name'] for row in review[key]] if key == 'controls' else review[key]
             print(label + ': ' + ', '.join(names))
+    if review['sellers_left_out']:
+        print('Sellers of work contacts left out (' + str(len(review['sellers_left_out'])) + '): ' + ', '.join(review['sellers_left_out'])
+              + '\n  To include everyone, add --everyone.')
     if len(review['letters']) > 100:
         print('Large batch. Your mailbox may have a daily limit. You can resume with "optout-all".')
     if review['letters']:
         print(tracker.LETTERS_WARNING + ' To exclude a broker, cancel and run "skip NAME" after setup.')
 
 
-def do_optout_all(state, preview=False):
+def do_optout_all(state, preview=False, everyone=False):
     fresh = not state.get('profile')
     if fresh:
         residence = prompts.ask('Where do you live? Enter your country, US state, Quebec or setup location (list for options)')
@@ -384,7 +411,7 @@ def do_optout_all(state, preview=False):
     profile = state['profile']
     place = profile['place']
     if place in ('eu', 'other') and not (profile.get('country') or profile.get('batch_country')):
-        country = prompts.ask('Country for local coverage' + (' (Enter for EEA-wide lists only)' if place == 'eu' else ''))
+        country = prompts.ask('Country for local coverage' + (' (needed for most brokers)' if place == 'eu' else ''))
         if country:
             code = coverage.country_names().get(coverage.plain(country))
             if not code:
@@ -396,23 +423,34 @@ def do_optout_all(state, preview=False):
             if not coverage.state_code(state_name):
                 raise errors.Oops(coverage.CHECK)
             profile['batch_state'] = coverage.state_code(state_name)
-    review = batch.plan(state)
+    review = batch.plan(state, everyone)
     review_all(review, preview)
     if preview:
         print('Preview only. Nothing saved or sent.')
         return
-    if not review['letters'] and not any(not item['ref'] for item in review['forms']):
+    def nothing_new():
+        return not review['letters'] and not any(not item['ref'] for item in review['forms'])
+    answer = None
+    if review['sellers_left_out'] and (prompts.can_ask() or not nothing_new()):  # the menu has no flags, so the choice is offered here too
+        more = 'E for everyone, adding the ' + str(len(review['sellers_left_out'])) + (' seller' if len(review['sellers_left_out']) == 1 else ' sellers') + ' of work contacts'
+        rest = ('Enter to leave them out' if nothing_new() else 'S to send these emails and prepare forms, D for drafts and forms only, Enter to cancel'
+                if review['letters'] else 'Y to prepare the form sheets, Enter to cancel')
+        answer = prompts.ask(more + ', ' + rest).lower()
+        if answer in ('e', 'everyone'):
+            answer, review = None, batch.plan(state, True)
+            review_all(review)
+    if nothing_new():
         print('No new requests or unsent first letters.')
         if not fresh:
             print('Remaining steps: ' + pages.write_forms_page(state, place not in regions.PLACES))
         return
     if review['letters']:
-        answer = prompts.ask('S to send these emails and prepare forms, D for drafts and forms only, Enter to cancel').lower()
+        answer = answer if answer is not None else prompts.ask('S to send these emails and prepare forms, D for drafts and forms only, Enter to cancel').lower()
         send = answer in ('s', 'send')
         proceed = send or answer in ('d', 'draft', 'drafts')
     else:
         send = False
-        proceed = prompts.ask('Prepare the form sheets? (y/N)').lower() in ('y', 'yes')
+        proceed = (answer if answer is not None else prompts.ask('Prepare the form sheets? (y/N)').lower()) in ('y', 'yes')
     if not proceed:
         print('Cancelled. Nothing saved or sent.')
         return
@@ -465,13 +503,17 @@ def do_send(state, limit=20):
         done = []
     else:
         done = deliver(state, limit, allow_new)
+    refused = [line for line in done if tracker.REFUSED in line]
+    done = [line for line in done if line not in refused]
+    if refused:
+        print('Not sent: ' + ', '.join(refused))
     if done:
         print('Sent: ' + ', '.join(done) + '\nThe clock is running. They hate that.')
     elif declined_new:
         print('\nNothing was sent. Look the companies up with "find", skip any you do not want, then run "send" or "letters" again.')
     elif held_new:
         print('\nNew first letters were not sent: nobody was there to answer. Run "send" at a terminal once to answer; follow-ups are sent without it.')
-    else:
+    elif not refused:
         print('No email to send with this limit.' if limit <= 0 else 'No email is waiting for automatic sending.')
         forms_hint(state)
     if declined_new and done:
@@ -499,8 +541,12 @@ def send_menu(state):
 def do_reply(state, ref=None, file=None):
     if ref and not file and not re.fullmatch(r'req-[0-9a-f]{8}', ref) and Path(ref).is_file():
         ref, file = None, ref  # they gave the file and left the reference to be found in it
+    elif ref and not file and not ref.lower().startswith('req-'):  # a mistyped file name is not a reference: say so before they paste a reply to it
+        raise errors.Oops('There is no file called ' + ref + '. Give the req-... reference, the file with the reply, or both.')
     if file:
-        text = Path(file).read_text(encoding='utf-8', errors='replace')
+        if not Path(file).is_file():
+            raise errors.Oops('There is no file called ' + str(file) + '. Nothing was recorded.')
+        text = inbound.saved_reply(Path(file))
     else:
         print('Paste the reply. Finish with a line containing only a dot.')
         text = ''.join(iter(lambda: (lambda line: '' if line.strip() == '.' else line)(sys.stdin.readline()), ''))
@@ -546,7 +592,7 @@ def do_inbox(state):
         found = inbound.inbox(state, mail_password(state['profile'], 'IMAP'), missing=missing)
     print('\n\n'.join(item['broker'] + ': ' + item['meaning'] for item in found) or 'No new replies.')
     if state.get('to_read'):
-        print('\nSet aside by an automatic run, for you to read in your mailbox:\n' + '\n'.join(state.pop('to_read')))
+        print('\nSet aside by an earlier run, for you to read in your mailbox:\n' + '\n'.join(state.pop('to_read')))
     if missing:
         print('\n' + inbound.MISSING_FOLDERS + ', '.join(missing))
     if any(item['answer'] and item['answer'].get('to', True) for item in found):
@@ -733,8 +779,29 @@ def do_update_list(args):
     return 0
 
 
-def do_find(state, text, registered=False):
-    found = roster.find_brokers(state, text, registered=registered)
+def type_hint(state, kind, match):
+    """Why a type can come back empty: some companies are only written to once you name them or switch them on."""
+    if kind == 'work-contacts' and not state.get('business'):
+        print('Some companies that sell work contacts are written to only after "business on".')
+    elif kind == 'platform' and not match:
+        print('Platforms are written to one at a time. Name one with --match.')
+    elif kind == 'phone-company':
+        print('Phone companies have their own command: telecom.')
+
+
+def do_types(state):
+    """What is on your list, by type and by way in."""
+    if not state['brokers']:
+        return print('You have no broker list yet. Run "brokers" to download it.')
+    total = kinds.count(regions.available(state))
+    show = lambda names, counts: ''.join('  ' + str(counts[name]).rjust(5) + '  ' + name.ljust(16) + names[name] + '\n' for name in names if counts[name])
+    print('What the companies on your list do:\n' + show(kinds.TYPES, total['types'])
+          + '\nHow they take an opt-out (one company can take more than one):\n' + show(kinds.OPTOUTS, total['optout'])
+          + '\nSee one group: find --type people-search, or find --optout listing. Write to one group: letters --type people-search.')
+
+
+def do_find(state, text, registered=False, kind='', way=''):
+    found = roster.find_brokers(state, text, registered=registered, kind=kind, way=way)
     shown = tracker.request_states(state)
     # Self-service links never receive saved identity details.
     lang = 'zh-Hans' if (state.get('profile') or {}).get('place') == 'china' else 'zh-Hant'
@@ -750,11 +817,11 @@ def do_find(state, text, registered=False):
         return b['name'] + (' (' + b['alias'] + ')' if b.get('alias') else '')
 
     # Issue 115: each letter's reference under its company, for a reply whose subject line lost it.
-    print(''.join('  ' + label(broker) + '  <' + (broker['email'] or 'no email, form only') + '>  ' + broker['status'] + ('  (registered)' if broker['registered'] else '') + '\n'
+    print(''.join('  ' + label(broker) + '  <' + (broker['email'] or 'no email, form only') + '>  ' + broker['status'] + ('  (registered)' if broker['registered'] else '') + '  [' + '; '.join(filter(None, (broker['type'], ', '.join(broker['optout'])))) + ']\n'
                   + (guidance(broker) if broker.get('evidence') else '')
                   + ''.join('      ' + '  '.join(part for part in (r['ref'], 'sent ' + r['sent'] if r['sent'] else '', shown[r['ref']], 'their number ' + r['theirs'] if r['theirs'] else '') if part) + '\n' for r in broker['requests'])
                   for broker in found['brokers'])
-          + str(found['matching']) + ' brokers match.' + (' Showing the first 50.' if found['matching'] > 50 else ''))
+          + str(found['matching']) + (' broker matches.' if found['matching'] == 1 else ' brokers match.') + (' Showing the first 50.' if found['matching'] > 50 else ''))
     if found.get('self_service'):
         print('\nSelf-service only. No drafts, automatic submissions or follow-ups.')
         for row in found['self_service']:
@@ -785,7 +852,17 @@ def do_skip(state, text, undo):
     if 'set_aside' in done:
         return print('Set aside, not sent: ' + (', '.join(done['set_aside']) or 'nothing was waiting to go for that request') + '.')
     names = done['brokers']
-    print(('No longer skipping ' if undo else 'Skipping ') + str(len(names)) + ' brokers' + (': ' + ', '.join(names[:8]) + (' ...' if len(names) > 8 else '') if names else '.'))
+    if not names:  # a misspelled name would otherwise pass for a company that is never written to
+        raise errors.Oops('No broker on your list has "' + text.strip() + '" in its name, so nothing was changed. "find" shows the names.')
+    print(('No longer skipping ' if undo else 'Skipping ') + str(len(names)) + ' broker' + 's' * (len(names) != 1) + (': ' + ', '.join(names[:8]) + (' ...' if len(names) > 8 else '')))
+
+
+def do_fix(state, text, email, page, undo):
+    done = roster.fix_broker(state, text, email, page, undo)
+    if not done['fixed']:
+        return print(done['broker'] + ': your correction is dropped. The list\'s own value comes back the next time the list is read.')
+    print(done['broker'] + ': ' + ', '.join(('email ' if field == 'email' else 'request page ') + value for field, value in done['fixed'].items()) + '. Kept every time the list is read.'
+          + (' Ready to go to the new address: ' + ', '.join(done['readdressed']) + '. Run "send", or use your send page.' if done['readdressed'] else ''))
 
 
 def do_business(state, switch=None):
@@ -893,8 +970,9 @@ def do_checkform(state, ref, url=''):
 def do_auto(state, limit, send, read):
     done = tracker.routine(state, limit, send, read)
     for label, value, page in [('Brokers new to the list: ', done['new_brokers'], None), ('Letters written:         ', done['letters_written'], None), ('Reminders written:       ', done['reminders_written'], None),
-                               ('Sent:                    ', sum('(bounced' not in s for s in done['sent']), None), ('Waiting for you to send: ', done['waiting_to_send'], 'send_page'), ('Forms waiting for you:   ', done['forms_waiting'], 'forms_page')]:
+                               ('Sent:                    ', sum('(bounced' not in s and tracker.REFUSED not in s for s in done['sent']), None), ('Waiting for you to send: ', done['waiting_to_send'], 'send_page'), ('Forms waiting for you:   ', done['forms_waiting'], 'forms_page')]:
         print(label + str(value) + ('   ' + done[page] if page and value else ''))
+    print(''.join('Not sent: ' + line + '\n' for line in done['sent'] if tracker.REFUSED in line), end='')
     if done['complaints_ready']:
         print('Brokers to complain about: ' + str(done['complaints_ready']) + '   run "chase" to see where')
     print('\n'.join(done['notes']), end='\n' if done['notes'] else '')

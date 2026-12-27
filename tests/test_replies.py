@@ -686,6 +686,32 @@ class ReplyTests(FdbCase):
         }.items():
             self.assertEqual(replies.classify(text), kind, text)
 
+    def test_coming_off_a_mailing_list_is_not_a_deletion(self):
+        for text in ('Your email address has been removed from our mailing list.',
+                     'You have been successfully removed from all of our marketing e-mail lists and will no longer hear from us.',
+                     'We have removed you from our newsletter.',
+                     'We removed your name and email address from our marketing communications.',
+                     'Your number was deleted from our call list.',
+                     'Your request has been completed. You have been removed from our mailing list.'):
+            self.assertEqual(replies.classify(text), 'unclear', text)
+        self.assertEqual(replies.classify('Your information has been removed from our direct mail list. We will process your deletion request separately.'), 'received')
+        for text in ('We removed you from our mailing list and your data will be deleted within 30 days.',
+                     'We removed you from our mailing list and will review your request to have your data deleted.',
+                     'We removed you from our newsletter and deleted your data from our mailing list.',
+                     'We removed you from our mailing list. Your data was not deleted.'):
+            self.assertNotEqual(replies.classify(text), 'done', text)
+        # a deletion said beside it, or that reaches past the list, still closes the request
+        for text in ('We have deleted your personal data and removed you from our mailing list.',
+                     'Your data has been removed from our databases and mailing lists.',
+                     'You have been removed from our mailing lists and all other systems.',
+                     'We have removed you from our newsletter. Your records have been erased.',
+                     'Your deletion request has been completed. You have been removed from our mailing list.',
+                     'Your data has been removed from our marketing database.',
+                     'We removed you from our mailing list and deleted your data.',
+                     'You were removed from our newsletter and your data deleted.',
+                     'We have removed your information from our contact list and CRM.'):
+            self.assertEqual(replies.classify(text), 'done', text)
+
     def test_what_you_gave_them_is_not_in_their_database(self):
         # Five brokers sent the first one word for word, and each was read as a receipt and left open.
         for text in ('Dear Sender, Thank you for your email. We would like to inform you that the information mentioned in your message cannot be found in our database. '
@@ -1603,6 +1629,91 @@ class ReplyTests(FdbCase):
             replies.classify(text)
             self.assertLess(time.time() - began, 20, text[:40])
 
+    def test_a_turkish_reply_that_deleted_or_found_nothing_is_read(self):
+        for text in ('Kişisel verileriniz sistemlerimizden silinmiştir.',
+                     'Sayın Ayşe Yılmaz, talebiniz doğrultusunda tüm kişisel verileriniz sistemlerimizden kalıcı olarak silinmiştir. Bilgilerinizi rica ederiz.',
+                     'Başvurunuz tarafımıza ulaşmıştır. Tarafınıza ait kişisel veriler 12.12.2026 tarihinde şirketimiz tarafından silinmiş ve yok edilmiştir. Saygılarımızla',
+                     'Merhaba, verilerinizi veri tabanımızdan sildik.',
+                     'İyi günler, kişisel verileriniz silinmiştir.',
+                     'Sayın Hüseyin Korkmaz, kişisel verileriniz silinmiştir.'):
+            self.assertEqual(replies.classify(text), 'done', text)
+        for text in ('Tarafınıza ait herhangi bir kişisel veri bulunmamaktadır.',
+                     'Başvurunuz üzerine yapılan inceleme sonucunda, şirketimiz nezdinde size ait herhangi bir kişisel veri bulunmadığı tespit edilmiştir. Bilgilerinize sunarız.',
+                     'Kişisel verilerinize sistemlerimizde rastlanmamıştır.',
+                     'Sistemlerimizde size ait bir kayıt bulunamadı.',
+                     'Hakkınızda işlenen herhangi bir kişisel veri tespit edilememiştir.'):
+            self.assertEqual(replies.classify(text), 'no_record', text)
+        # Not deleted, not yet, only a part, something kept, a demand, a refusal, or a sentence about the letter settles nothing,
+        # in capitals or without the Turkish letters too.
+        for text in ('Kişisel verileriniz silinmemiştir.',
+                     'Kişisel verileriniz 30 gün içinde silinecektir.',
+                     'Kişisel verileriniz silinmiş midir?',
+                     'Kişisel verilerinizin silinmesi mümkün değildir.',
+                     'Kişisel verilerinizin bir kısmı silinmiştir.',
+                     'Kişisel verileriniz silinmiştir. Fatura kayıtlarınız yasal süre boyunca tutulmaktadır.',
+                     'Kişisel verileriniz silinmiştir. Fatura bilgileriniz sistemimizde bulunmaktadır.',
+                     'Kişisel verileriniz silinmiştir. Yedekler altı ay içinde silinecektir.',
+                     'Kişisel verileriniz silinmiştir. Finansal kayıtlarınızı silemiyoruz.',
+                     'Kişisel verileriniz pazarlama listemizden silinmiştir.',
+                     'Pazarlama verileriniz silinmiştir.',
+                     'Kişisel verileriniz silinmiştir. Ancak fatura bilgileriniz yasal süre boyunca tutulacaktır.',
+                     'Kişisel verileriniz sistemlerimizden silinmiştir. Fatura kayıtlarınız 10 yıl saklanacaktır.',
+                     'Kimliğinizi doğrulamanız gerekmektedir. Kişisel verileriniz silinmiştir.',
+                     'Talebiniz reddedilmiştir. Kişisel verileriniz silinemez.',
+                     'Talebiniz reddedilmiştir. Tarafınıza ait herhangi bir kişisel veri bulunmamaktadır.',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunamamıştır. Lütfen telefon numaranızı iletiniz.',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunamamıştır. Telefon numaranızı paylaşır mısınız?',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunamamıştır. Kimlik fotokopinizi göndermenizi rica ederiz.',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunamamıştır. İncelememiz devam etmektedir.',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunamamıştır. İletmeniz gereken bilgi: telefon numaranız.',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunamamıştır. İnceliyoruz.',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunmamaktadır. Kimliğiniz doğrulanamamıştır.',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunmamaktadır. Doğum tarihinizi yazınız.',
+                     'Tarafınıza ait herhangi bir kişisel veri bulunmamaktadır. TELEFON NUMARANIZI İLETİNİZ.',
+                     'Size ait veri bulunmuyor. Lutfen telefonunuzu gonderin.',
+                     'Başvurunuz bulunamamıştır. Kaydınız bulunmamaktadır.',
+                     'Henüz tarafınıza ait herhangi bir kişisel veri bulunamamıştır.',
+                     'Size ait bir başvuru kaydı bulunmamaktadır.',
+                     'Size ait hatalı veri bulunmamaktadır.',
+                     'Pazarlama sistemimizde size ait kişisel veri bulunmamaktadır.',
+                     'Sistemlerimizde kişisel verileriniz bulunmaktadır.',
+                     'Herhangi bir kayıt bulunmamaktadır.'):
+            self.assertNotIn(replies.classify(text), ('done', 'no_record'), text)
+        for text in ('kişisel verileriniz ' * 3000, 'size ait veri bulunma ' * 3000, 'sayın veri ' * 5000, 'kayıt. ' * 8000, 'veri tamamla' * 3000, 'veri başvuru ' * 3000):
+            began = time.time()
+            replies.classify(text)
+            self.assertLess(time.time() - began, 20, text[:40])
+
+    def test_replies_from_issues_199_and_279_are_read(self):
+        steps = 'We do not accept privacy requests received via email. Right to Opt-out: 1. Navigate to https://www.x.com/opt-out 2. Enter your name and email, and submit 3. Click the link that was sent to your email'
+        for text, kind in {
+            'As we have no Personal Information such as name, address, or phone number within our systems other than the Mobile Ad ID (MAID), without your original MAID we are unable to confirm if we have ever '
+            'collected information from your device. Please resubmit your request with the Mobile Advertising ID of your device via the privacy request form on our website: https://www.x.com/privacy-request/': 'use_form',
+            '[Request received] To remove your listing, we need the link to your profile page. A search results page is not enough. '
+            "To process this request, please reply with the following for each person you represent: The X profile URL for that person's listing": 'wants_details',
+            'Please reply to this email with your mobile device identifier.': 'wants_details',
+            steps: 'use_form',
+            steps + '. Please click the link below to confirm this request.': 'click_link',
+            'Click the link that was sent to your email.': 'click_link',
+            "We've received your request. The above stated information will be redacted from our website within 5 days. You can confirm that your information has been removed after 5 days.": 'received',
+            'You can confirm that your information has been removed on our website.': 'done',
+            'Your information has been placed on our permanent suppression list.': 'suppressed',
+            'Your information will be placed on our permanent suppression list.': 'unclear',
+            'Your Do Not Sell or Share Request at Example.ai was Resolved. Example.ai resolved your Do Not Sell or Share My Personal Information request.': 'suppressed',
+            'Your right to erasure has been completed.': 'done',
+            'We do not hold any of your data.': 'no_record',
+            'There is no data stored.': 'no_record',
+            'We were not able to find a profile that matched.': 'no_record',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+        for text in ('Your Do Not Sell request at Example.ai was resolved as denied.', 'Your Do Not Sell request at Example.ai was not resolved.', 'Once we have resolved your Do Not Sell request, we will write to you.',
+                     'There is no data stored in cookies.', 'There is no data stored yet.', 'If there is no data stored, we will tell you.'):
+            self.assertNotIn(replies.classify(text), ('done', 'suppressed', 'no_record'), text)
+        for text in ('1. go to https://x ' * 3000, 'do not sell request at a.b ' * 3000, 'please submit your request ' * 3000, 'you can confirm that it ' * 3000):
+            began = time.time()
+            replies.classify(text)
+            self.assertLess(time.time() - began, 20, text[:40])
+
     def test_a_pointer_to_the_privacy_notice_is_not_their_form(self):
         pointer = 'For additional information about our privacy practices and your privacy rights, please visit our privacy notice: https://x.com/privacy/'
         self.assertEqual(replies.classify('Based on the information you provided, we were unable to accurately locate a matching record in our databases. ' + pointer), 'no_record')
@@ -1818,3 +1929,60 @@ class ReplyTests(FdbCase):
             'Please disregard my previous message. After further review, we do not maintain consumer data for anyone outside of the United States. Otherwise, we do not have any of your information on file.': 'no_record',
         }.items():
             self.assertEqual(replies.classify(text), kind, text)
+
+    def test_replies_reported_on_issue_199_on_26_december(self):
+        for text, kind in {
+            "Also, to process request via email, we are required to verify the identity of the data subject. For identity verification please provide the following details in connection with data subject rights request: * Confirm data subject's geographical location, while data subject data was collected by Example Co (US, India, SA, Europe, Other please confirm the other country) * Describe the nature of data subject relationship with Example Co (employee, ex-employee, job applicant, contractor, customer or specify if others) * Confirm that the email ID you shared of data subject is registered email ID with Example Co.": 'wants_details',
+            "Also, to process request via email, we are required to verify the identity of the data subject. For identity verification please provide the following details in connection with data subject rights request: * Confirm data subject's geographical location * Describe the nature of data subject relationship with Example Co (employee, customer or specify if others). If you are submitting on behalf of someone else, please provide a signed Letter of Authorization or Power of Attorney.": 'wants_details',
+            'We received your request, but do not have these details in our system. The details will not be published, shared or sold': 'no_record',
+            'I cannot locate a matching record.': 'no_record',
+            'We have not been able to locate or verify any personally identifiable information associated with you in our records. As such, there is no data available for deletion. We will keep a log of this request to ensure your data remains deleted.': 'no_record',
+            'Delete Request: We have searched our records and resolved this request.': 'done',
+            'We have processed your request to opt out of the sale of your personal information, subject to any exceptions provided for in applicable law.': 'suppressed',
+            'We received your request to delete. Because you did not use the confirmation link within 7 days, we could not complete the deletion. We have, however, stopped selling or sharing the personal information in our records that matches this email address.': 'suppressed',
+            'Thank you for your request. Please click here https://forms.example/request to fill out a request form. These requests cannot be made through privacy@broker.example': 'use_form',
+            "Confirmation: You've opted out of the sale/sharing of personal data at Example Co": 'suppressed',
+            'Whether you write for yourself or on behalf of someone else, please send a copy of your passport.': 'wants_id',
+            'If you are writing for yourself or on behalf of someone else, please send your passport.': 'wants_id',
+            'If you are writing on behalf of someone else, send a power of attorney. Please also send a copy of your ID.': 'wants_id',
+            'If you are writing on behalf of someone else, send a power of attorney, and we need your passport.': 'wants_id',
+            'Please send a notarized power of attorney.': 'wants_id',
+            'If you have opted out of the sale of data, that stays. Your request has been completed.': 'done',
+            'Your personal data has been deleted from our records.': 'done',
+            'Hi Avery, I cannot locate a matching record. Thanks, Sam': 'no_record',
+            'Hi. Please click here <https://forms.example/request> to fill out a request form. We received your email. These requests cannot be made through privacy@broker.example': 'use_form',
+            "Privacy Request Update. Confirmation: You've opted out of the sale/sharing of personal data at Example Co.": 'suppressed',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+        # A search that lacks something, a question, a condition or a promise closes nothing.
+        for text, never in (
+            ('Without your address we cannot locate a matching record.', ('done', 'no_record', 'suppressed')),
+            ('Hi, without your postal address, we cannot locate a matching record.', ('done', 'no_record', 'suppressed')),
+            ('I cannot locate a matching record. Can you give another email address?', ('done', 'no_record', 'suppressed')),
+            ('I cannot locate a matching record. Please reply with your previous address.', ('done', 'no_record', 'suppressed')),
+            ('We cannot locate a matching record yet.', ('done', 'no_record', 'suppressed')),
+            ('We cannot locate any record of your request.', ('done', 'no_record', 'suppressed')),
+            ('You gave no address, so we cannot locate a matching record.', ('done', 'no_record', 'suppressed')),
+            ('We cannot locate a matching record. Our team is still searching.', ('done', 'no_record', 'suppressed')),
+            ('If we do not have your details in our system, nothing happens.', ('done', 'no_record', 'suppressed')),
+            ('We do not have your information in our system long enough to matter.', ('done', 'no_record', 'suppressed')),
+            ('We stopped selling personal information in 2023.', ('done', 'no_record', 'suppressed')),
+            ('If you have opted out of the sale of your data, we will write to you.', ('done', 'no_record', 'suppressed')),
+            ('We have received your request to opt out of the sale of your personal information.', ('done', 'no_record', 'suppressed')),
+            ('Do Not Sell Request: We have searched our records and resolved this request.', ('done', 'suppressed')),
+            ('We have searched our records and resolved this request. However, your request is denied.', ('done', 'no_record', 'suppressed')),
+            ('We will process your request to opt out of the sale of your personal information within 15 days.', ('done', 'no_record', 'suppressed')),
+            ('We have not stopped selling your personal information.', ('done', 'no_record', 'suppressed')),
+            ('We received your request. If you are writing on behalf of someone else, please provide a power of attorney.', ('wants_id',)),
+            ('We received your request. Requests cannot be made through a third party.', ('use_form',)),
+            ('We received your request. Please click here https://forms.example/x to fill out our feedback form.', ('use_form',)),
+        ):
+            self.assertNotIn(replies.classify(text), never, text)
+
+    def test_a_late_denial_never_reopens_a_deletion(self):
+        """CB Insights sent "Privacy Request Denied" for a link nobody opened, and the deletion notice on its own (issue 199)."""
+        request = self.sent_request()
+        denied, deleted = 'Privacy Request Denied. Your request has been denied.', 'We deleted the personal data.'
+        replies.read_reply(self.state, request['ref'], deleted)
+        replies.read_reply(self.state, request['ref'], denied)
+        self.assertEqual(request['state'], 'done')

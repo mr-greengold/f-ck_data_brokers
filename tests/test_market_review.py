@@ -101,7 +101,7 @@ class MarketDeliveryTests(FdbCase):
 
     def test_upgrade_old_mailboxes_offline_without_retargeting_history(self):
         self.state['profile'] = resident('uk')
-        key = 'more-amazinghiring'
+        key = 'more-callapp-software'
         old = dict(coverage.catalog()[1][key], email='previous@example.com')
         self.state['brokers'][key] = old.copy()
         self.assertFalse(tracker.prepare(self.state, match=old['name']))

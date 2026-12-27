@@ -1,18 +1,20 @@
 # f*ck_data_brokers.py
 
+![The man in the fedora gives the signal, a small shredder finds a data broker, buries him in letters and shreds the photos and IDs he collected](assets/banner.gif?raw=true)
+
+[![Tests](https://img.shields.io/github/actions/workflow/status/gary23w/f-ck_data_brokers/tests.yml?branch=main&label=Tests&style=flat-square&labelColor=000000)](https://github.com/gary23w/f-ck_data_brokers/actions/workflows/tests.yml)
+[![Stars](https://img.shields.io/github/stars/gary23w/f-ck_data_brokers?style=flat-square&labelColor=000000&color=2e2e2e)](https://github.com/gary23w/f-ck_data_brokers/stargazers)
+[![Forks](https://img.shields.io/github/forks/gary23w/f-ck_data_brokers?style=flat-square&labelColor=000000&color=2e2e2e)](https://github.com/gary23w/f-ck_data_brokers/forks)
+[![License](https://img.shields.io/github/license/gary23w/f-ck_data_brokers?style=flat-square&labelColor=000000&color=2e2e2e)](LICENSE)
+[![Last commit](https://img.shields.io/github/last-commit/gary23w/f-ck_data_brokers?style=flat-square&labelColor=000000&color=2e2e2e)](https://github.com/gary23w/f-ck_data_brokers/commits/main)
+
 🌐 **[Language guides](https://github.com/gary23w/f-ck_data_brokers/wiki/Language-guides)**　[English](#use-it-without-ai) · [简体中文](https://github.com/gary23w/f-ck_data_brokers/wiki/Chinese-Simplified) · [繁體中文](https://github.com/gary23w/f-ck_data_brokers/wiki/Chinese-Traditional) · [Português](https://github.com/gary23w/f-ck_data_brokers/wiki/Portuguese) · [Español](https://github.com/gary23w/f-ck_data_brokers/wiki/Spanish) · [Français](https://github.com/gary23w/f-ck_data_brokers/wiki/French)
 
 **[Opt out of all eligible brokers where you live](#opt-out-of-all-eligible-brokers)** · [Coverage by location](docs/batch-coverage.md) · [Broker-by-broker sources](docs/batch-sources.csv)
 
-[![Tests](https://github.com/gary23w/f-ck_data_brokers/actions/workflows/tests.yml/badge.svg)](https://github.com/gary23w/f-ck_data_brokers/actions/workflows/tests.yml)
-[![Stars](https://img.shields.io/github/stars/gary23w/f-ck_data_brokers?style=flat)](https://github.com/gary23w/f-ck_data_brokers/stargazers)
-[![Forks](https://img.shields.io/github/forks/gary23w/f-ck_data_brokers?style=flat)](https://github.com/gary23w/f-ck_data_brokers/forks)
-[![License](https://img.shields.io/github/license/gary23w/f-ck_data_brokers)](LICENSE)
-[![Last commit](https://img.shields.io/github/last-commit/gary23w/f-ck_data_brokers)](https://github.com/gary23w/f-ck_data_brokers/commits/main)
-
 [Official website](https://databrokers.dev/) [Databrokers Myth Debunked](https://databrokers.dev/#myth)
 
-[![Join the Agent Garrett Discord](https://img.shields.io/badge/Discord-Join%20Agent%20Garrett-5865F2?logo=discord&logoColor=white)](https://agent.garrettstimpson.ca/discord)
+[![Join the Agent Garrett Discord](https://img.shields.io/badge/Discord-Join%20Agent%20Garrett-2e2e2e?style=flat-square&labelColor=000000&logo=discord&logoColor=00ef72)](https://agent.garrettstimpson.ca/discord)
 
 Are you a data broker? [Read this](https://garrettstimpson.ca/posts/2026/12/18/dear-data-brokers/)
 
@@ -108,6 +110,8 @@ You do not need to pay for an email service. Pick whichever is easier.
 
 **Let the tool send them.** Run `python fuck_data_brokers.py send`. It knows the servers for Gmail, Yahoo and iCloud. For other providers, enter the sending server when asked. You can include a port, for example `127.0.0.1:1025`. Use your provider’s *app password*. By default the tool forgets it when it exits.
 
+If your mail server refuses one letter, for example as spam or because the broker’s mailbox is full, that letter stays queued, the result says why and the others still go. The next run tries it after the rest. Three refusals in a row stop the run.
+
 ### Proton Mail Bridge and custom servers
 
 Run `python fuck_data_brokers.py setup --mail bridge` to save the servers and usernames shown in Bridge. The defaults are SMTP at `127.0.0.1:1025` and IMAP at `127.0.0.1:1143`, both using STARTTLS. Match the ports and connection modes in [Bridge settings](https://proton.me/support/comprehensive-guide-to-bridge-settings). Use the password Bridge generates. If certificate verification fails, export Bridge’s TLS certificate and choose its PEM file inside your home directory in setup. For a certificate stored elsewhere, set `FDB_MAIL_CA_FILE`. Keep the private key separate. The tool checks the server’s name and certificate before login.
@@ -160,7 +164,17 @@ Run it once a week and the whole list is covered in a few months without you thi
 0 9 * * 1  python3 /path/to/fuck_data_brokers.py auto
 ```
 
-It can read the replies too. `python fuck_data_brokers.py inbox`, or `auto --inbox`, signs in to your mailbox with the same app password, only looks, and acts only on mail from the broker's own domain that names your request. No app password? Paste each reply into `reply`. It reads your spam folder too, because brokers' replies land there. If a mail rule files their replies into a folder, set `FDB_IMAP_FOLDERS` to the folders to read, for example `INBOX,Brokers,Junk` (IMAP only).
+To send from the schedule, put the password and the command in a small script and run that from cron:
+
+```
+#!/bin/sh
+export FDB_SMTP_PASS='your app password'
+python3 /path/to/fuck_data_brokers.py auto --send
+```
+
+Run `send` by hand once first and answer the question it asks. Until then a scheduled run writes letters and holds them. If you write the script on Windows, save it with Unix line endings (LF). Otherwise the shell reads `--send` as `--send` plus an invisible carriage return and fails with "unrecognized arguments" or "invalid choice". On the server, `dos2unix script.sh` fixes it. Keep the script private (`chmod 600`), since it holds your app password.
+
+It can read the replies too. `python fuck_data_brokers.py inbox`, or `auto --inbox`, signs in to your mailbox with the same app password, only looks, and acts only on mail from the broker's own domain that names your request. No app password? Paste each reply into `reply`. It reads your spam folder too, because brokers' replies land there. If a mail rule files their replies into a folder, set `FDB_IMAP_FOLDERS` to the folders to read, for example `INBOX,Brokers,Junk` (IMAP only). If the connection drops partway, mail it already read that needs your own look is kept: `status` lists it and the next `inbox` shows it.
 
 A broker that reports a successful opt-out may still hold your information. The request list shows **opted out, deletion unconfirmed** separately. That finishes an opt-out form like [OpenPeopleSearch’s](https://openpeoplesearch.com/Consumer). An email request for deletion still gets a reminder if the broker never confirms deletion.
 
@@ -266,9 +280,9 @@ Choose **A** on the first menu page or run the following command. It works with 
 python fuck_data_brokers.py optout-all
 ```
 
-**Review once.** The tool shows eligible recipients for your saved location, including work contacts. On a first run it asks where you live, then for your name and email if you go ahead. Coverage does not prove a company has your data. Your request can give it your name and email. Use `optout-all --preview` to see the list without saving anything, or `skip NAME` after setup to exclude a provider.
+**Review once.** The tool shows eligible recipients for your saved location. Sellers of work contacts are left out unless you want them. To opt out of everyone, press **E** at the review or run `optout-all --everyone`. On a first run it asks where you live, then for your name and email if you go ahead. Coverage does not prove a company has your data. Your request can give it your name and email. Use `optout-all --preview` to see the list without saving anything, or `skip NAME` after setup to exclude a provider.
 
-**Use your actual location.** Enter a country, the full name of a US state, `US-CA` for California or `Quebec`. Type `list` for the setup choices. With a broad European or US profile, you can enter your country or state to include local directories. Leave it blank to include only sources that cover the whole group. For **Anywhere else**, an unknown or missing location stops the batch.
+**Use your actual location.** Enter a country, the full name of a US state, `US-CA` for California or `Quebec`. Type `list` for the setup choices. With a broad European profile, enter your country. With a broad US profile, you can enter your state to include local directories or leave it blank to include only nationwide sources. For **Anywhere else**, an unknown or missing location stops the batch.
 
 [Check the coverage table](docs/batch-coverage.md), [review the latest 24 brokers](docs/market-review.md) or [look up a broker and its sources](docs/batch-sources.csv). A California, Oregon or Texas registration qualifies a company for that state. A separate source is needed elsewhere. The batch leaves out unverified markets, user-added addresses, account platforms and phone carriers. A broker may still need you to identify a listing or verify an address on its own site.
 
@@ -284,10 +298,12 @@ You can run the command again after an interruption. It keeps sent history and s
 
 | Where you live | Email drafts | Form sheets | Browser or phone controls |
 | --- | ---: | ---: | ---: |
-| Mainland China | 12 | 9 | 1 |
-| Hong Kong | 4 | 6 | 1 |
-| Macao | 3 | 4 | 1 |
-| Taiwan | 5 | 5 | 2 |
+| Mainland China | 8 | 4 | 1 |
+| Hong Kong | 1 | 1 | 1 |
+| Macao | 0 | 0 | 1 |
+| Taiwan | 1 | 1 | 2 |
+
+These counts leave out sellers of work contacts. Use `optout-all --everyone` to include them.
 
 To choose just one provider, leave `business` off and use its full name.
 
@@ -423,6 +439,8 @@ Pick where you live in setup. The tool uses that choice to select local brokers 
 
 **In Austria?** Choose Austria for the EU broker list and the English GDPR letter. The [DSB explains how to file a complaint in German](https://dsb.gv.at/eingabe-an-die-dsb/beschwerde). For personally addressed advertising mail, `more` explains who receives your details if you join the [WKO Robinsonliste](https://www.wko.at/robinsonliste).
 
+**Letters in German.** If you live in the EEA or Austria, run `python fuck_data_brokers.py setup --language de`. First letters to brokers marked as German-speaking then use the [reviewed German text](docs/german-letter-review.md), and unsent ones are written again. Every other broker still gets English, and so do reminders, answers and forms for now. Most replies in German come back as `unclear`, so read those yourself. `setup --language en` switches back.
+
 **In Türkiye?** Choose Türkiye in setup. The letter asks the broker to erase or destroy your data under Articles 7 and 11 of [Law No. 6698 (KVKK)](https://www.kvkk.gov.tr/Icerik/6649/Personal-Data-Protection-Law). It also asks whether the broker processes your data and which third parties received it. The request is in Turkish and English.
 
 Apply to the data controller first and keep proof of delivery. Under Article 13, the controller has at most **30 days** to respond. If it refuses or gives an inadequate answer within that time, [Article 14](https://www.kvkk.gov.tr/Icerik/6616/Right-to-Lodge-a-Complaint-with-the-Board-) gives you **30 days from learning of the answer** to complain to the Personal Data Protection Board. If the controller has not answered within 30 days, you can complain as soon as that period ends. In all cases you must file **no later than 60 days from the original application**. [A late reply does not restart the clock](https://www.kvkk.gov.tr/Icerik/5358/Kamuoyu-Duyurusu). The tool explains where to file. You must file the complaint yourself, so do not wait for reminders.
@@ -457,6 +475,15 @@ python fuck_data_brokers.py letters --match "people"
 python fuck_data_brokers.py skip "advertising"
 ```
 
+- **Pick by type.** Each company has a type, such as people-search, marketing or location, and a note of how it takes an opt-out: by email, on its form, or with the address of your listing. `types` shows them all with counts. A type only narrows the list; companies you must name or switch on still need that. One nobody could settle shows as `unsorted`.
+
+```
+python fuck_data_brokers.py types
+python fuck_data_brokers.py find --type people-search
+python fuck_data_brokers.py find --optout listing
+python fuck_data_brokers.py letters --type people-search
+```
+
 - **Want to avoid all app and platform entries (`app-*`, such as X (Twitter), Discord, Spotify)?** Plain `letters`, `forms` and `auto` already leave them alone, and turning them off stops new letters and forms even with `--match` (requests already sent carry on):
 
 ```
@@ -486,7 +513,7 @@ One fair point for the brokers: a company with real doubts about who is asking m
 
 It gets the request made properly, answered, chased and escalated. You have to take the broker's word for whether it really deleted you, and the tool says so: it reports "they say deleted", not "deleted".
 
-For a public listing, save its URL privately and check the live page again after the broker's stated processing time. A search engine can keep showing an old snippet after the page disappears.
+For a public listing, save its URL privately and check the live page again after the broker's stated processing time. A search engine can keep showing an old snippet after the page disappears. That leftover needs its own request. For Google, use [Refresh outdated content](https://support.google.com/websearch/answer/6349986). For Bing, use the request forms linked from [DuckDuckGo's help page](https://duckduckgo.com/duckduckgo-help-pages/results/can-a-result-be-removed). DuckDuckGo takes most of its links from Bing and updates after Bing removes the result.
 
 For **UnMask**, [a user reported](https://github.com/gary23w/f-ck_data_brokers/issues/134) that the first request went unanswered and a follow-up with the listing URL worked. They were told to allow 48 hours after confirmation. If your listing is still up, check [UnMask's current privacy options](https://unmask.com/privacy-rights/) before following up. The tool uses the registered contact. It won't forward your details to an address supplied only in a public report.
 
@@ -541,6 +568,14 @@ You can also add any broker for yourself:
 ```
 python fuck_data_brokers.py add "Some Broker" privacy@somebroker.example
 ```
+
+**Has the list got a broker wrong?** A registry entry can point to an inbox that no longer takes requests, or to a privacy policy instead of the request form. Correct it for yourself. Reading the list again will not undo it:
+
+```
+python fuck_data_brokers.py fix "Some Broker" --email privacy@somebroker.example --page https://somebroker.example/privacy-request
+```
+
+Use only an address or page published on the broker's own site, or one the broker gave you in a reply. A letter not yet sent is readdressed. A letter sent to the old address with no answer yet goes again to the new one. `fix "Some Broker" --undo` drops your correction, and the list's own value comes back the next time the list is read.
 
 ## Contributing
 

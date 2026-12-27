@@ -111,7 +111,8 @@ class BrokerListTests(FdbCase):
         shipped = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['brokers']
         self.assertTrue(shipped)
         for entry in shipped:
-            self.assertEqual(sorted(set(entry) - {'name', 'email', 'website', 'rights_url', 'evidence', 'checked', 'only', 'business', 'request_subject'}), [], entry['name'])
+            self.assertEqual(sorted(set(entry) - {'name', 'email', 'website', 'rights_url', 'evidence', 'checked', 'only', 'business', 'request_subject', 'language'}), [], entry['name'])
+            self.assertIn(entry.get('language', 'de'), ('de',), entry['name'] + ': a language the tool has a reviewed letter in')
             self.assertRegex(entry['evidence'], r'^https://', entry['name'] + ' says where it was read')
             self.assertTrue(set(entry.get('only', [])) <= set(laws.PLACES), entry['name'])
             if 'eu' in entry.get('only', []):
@@ -249,9 +250,10 @@ class BrokerListTests(FdbCase):
         for key, domain in (('more-b2b-datamart', 'b2bdata.co.in'), ('more-datavanta', 'datavanta.in'),
                             ('more-india-biz-data', 'indiabizdata.com'), ('more-leadsetu', 'leadsetu.io')):
             self.assertEqual(found[key], bundled[key], key)
-            self.assertEqual((addresses.email_domain(found[key]['website'].replace('https://', 'x@').replace('www.', '')), found[key]['only'], found[key].get('business', False)), (domain, ['india'], True), key)
+            self.assertEqual((addresses.email_domain(found[key]['website'].replace('https://', 'x@').replace('www.', '')), found[key]['only'], found[key].get('business', False)), (domain, ['india'], key != 'more-datavanta'), key)
         self.assertEqual(found['more-leadsetu']['email'].partition('@')[0], 'contact', 'the grievance address its own pages give')
         self.assertEqual(found['more-datavanta']['email'], '', 'datavanta.in takes no mail, so its form is the route')
+        self.assertNotIn('business', found['more-datavanta'], 'its own pages sell a list of consumers too')
         techsalerator = found['more-techsalerator']
         self.assertEqual(techsalerator, bundled['more-techsalerator'])
         self.assertEqual((techsalerator['email'].partition('@')[2], techsalerator['only'], techsalerator.get('business', False)), ('techsalerator.com', ['bhutan', 'nepal', 'thailand'], False))
@@ -640,7 +642,7 @@ class BrokerListTests(FdbCase):
         self.assertGreater(len(registry.usable(bundled['brokers'])), 100)
         for key, broker in bundled['brokers'].items():
             self.assertRegex(key, r'^(ca-\d+|or-[a-z]+-\d+|tx-\d+|more-[a-z0-9-]+|app-[a-z0-9-]+|tel-[a-z0-9-]+)$')
-            self.assertEqual(sorted(k for k in broker if k not in ('same_as', 'delete_url', 'export_url', 'only', 'business', 'request_subject')), ['email', 'name', 'rights_url', 'source', 'website'])
+            self.assertEqual(sorted(k for k in broker if k not in ('same_as', 'delete_url', 'export_url', 'only', 'business', 'request_subject', 'language')), ['email', 'name', 'rights_url', 'source', 'website'])
             if 'business' in broker:
                 self.assertIs(broker['business'], True)
                 self.assertTrue(key.startswith('more-'), 'only a hand-added entry is marked as a seller of work contacts; registry entries are unchanged')
@@ -762,7 +764,7 @@ class BrokerListTests(FdbCase):
 
     def test_identifier_brokers_have_manual_steps_instead_of_letters_or_form_sheets(self):
         registry.MORE_LIST = self.more
-        keys = {'ca-1066', 'ca-1174', 'ca-1186', 'ca-1350', 'ca-1358', 'ca-1624', 'more-kinesso-uk-services'}
+        keys = {'ca-1013', 'ca-1066', 'ca-1174', 'ca-1186', 'ca-1350', 'ca-1358', 'ca-1574', 'ca-1624', 'more-kinesso-uk-services'}
         raw = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
         fixes = registry.corrections()
         self.assertFalse(keys.intersection(registry.usable(raw)))
@@ -770,7 +772,8 @@ class BrokerListTests(FdbCase):
         self.assertFalse(keys.intersection(fixes['found']))
         # If California drops a registration, Oregon and Texas can each become the first listing.
         aliases = {k: dict(v, same_as='') for k, v in raw.items() if v.get('same_as') in keys}
-        self.assertEqual(set(aliases), {'or-data-00220', 'tx-20240020', 'or-data-00425', 'tx-20260038', 'or-data-00168', 'tx-20240045'})
+        self.assertEqual(set(aliases), {'or-data-00220', 'tx-20240020', 'or-data-00425', 'tx-20260038', 'or-data-00168', 'tx-20240045',
+                                       'or-data-00125', 'tx-20240160', 'or-data-00388', 'tx-20260024'})
         self.assertEqual(registry.usable(aliases), {})
 
         self.person('uk')
@@ -1007,6 +1010,14 @@ class BrokerListTests(FdbCase):
         roster.take(self.state, ready)
         self.assertEqual((letter['state'], records.unsent(self.state)), ('sent', []))
         self.assertEqual(self.state['brokers']['ca-1337']['email'], broker['email'])
+
+    def test_corelogic_takes_requests_on_its_portal_and_not_in_the_mailbox_for_regulators(self):
+        registry.MORE_LIST = self.more
+        raw = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        self.assertIn(raw['tx-20260143']['email'], registry.corrections()['dead'])
+        broker = registry.usable({'tx-20260143': raw['tx-20260143']})['tx-20260143']
+        self.assertFalse(broker['email'])
+        self.assertEqual(addresses.form_url(broker), 'https://www.cotality.com/legal/online-privacy-portal')
 
     def test_33across_keeps_one_listing_and_its_mailbox_with_the_deletion_form(self):
         registry.MORE_LIST = self.more

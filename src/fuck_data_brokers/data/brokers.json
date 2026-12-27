@@ -4945,6 +4945,7 @@
   "more-adresskontor": {
    "business": true,
    "email": "office@adresskontor.de",
+   "language": "de",
    "name": "Adresskontor GmbH",
    "only": [
     "eu"
@@ -5073,7 +5074,6 @@
    "website": "https://alumnius.net"
   },
   "more-amazinghiring": {
-   "business": true,
    "email": "",
    "name": "AmazingHiring, Inc.",
    "rights_url": "https://amazinghiring.com/gdpr-form",
@@ -5161,6 +5161,7 @@
   },
   "more-az-direct": {
    "email": "datenschutz@az-direct.com",
+   "language": "de",
    "name": "AZ Direct GmbH",
    "only": [
     "eu"
@@ -5181,6 +5182,7 @@
   },
   "more-az-direct-sterreich": {
    "email": "datenschutz@bertelsmann.at",
+   "language": "de",
    "name": "AZ Direct Österreich GmbH",
    "only": [
     "eu"
@@ -5202,7 +5204,8 @@
   },
   "more-b2b-datenbank-de": {
    "business": true,
-   "email": "connect@b2b-datenbank.de",
+   "email": "datenschutz@b2b-datenbank.de",
+   "language": "de",
    "name": "B2B-Datenbank.de",
    "only": [
     "eu"
@@ -5281,7 +5284,9 @@
    "website": "https://bayparcels.com"
   },
   "more-bedirect-kg": {
+   "business": true,
    "email": "datenschutz@bedirect.de",
+   "language": "de",
    "name": "beDirect GmbH & Co. KG",
    "only": [
     "eu"
@@ -5429,6 +5434,7 @@
   },
   "more-capaneo": {
    "email": "datenschutz@capaneo.de",
+   "language": "de",
    "name": "Capaneo GmbH",
    "only": [
     "eu"
@@ -5854,7 +5860,6 @@
    "website": "https://www.datatrac.co.uk"
   },
   "more-datavanta": {
-   "business": true,
    "email": "",
    "name": "Datavanta",
    "only": [
@@ -5897,6 +5902,7 @@
   },
   "more-deutsche-post-direkt": {
    "email": "datenschutz@postdirekt.de",
+   "language": "de",
    "name": "Deutsche Post Direkt GmbH",
    "only": [
     "eu"
@@ -5947,6 +5953,7 @@
   },
   "more-dpit": {
    "email": "auskunft@dp-it.at",
+   "language": "de",
    "name": "DPIT GmbH",
    "only": [
     "eu"
@@ -6007,6 +6014,7 @@
   "more-dun-bradstreet-deutschland": {
    "business": true,
    "email": "datenschutz.de@dnb.com",
+   "language": "de",
    "name": "Dun & Bradstreet Deutschland GmbH",
    "only": [
     "eu"
@@ -6136,6 +6144,7 @@
   "more-fabian-wolf-data-services": {
    "business": true,
    "email": "datenschutz@adressbar.de",
+   "language": "de",
    "name": "Fabian Wolf – Data Services",
    "only": [
     "eu"
@@ -6184,6 +6193,7 @@
   "more-firmen-radar-ug-haftungsbeschr-nkt": {
    "business": true,
    "email": "datenschutz@firmen-radar.de",
+   "language": "de",
    "name": "Firmen-Radar UG (haftungsbeschränkt)",
    "only": [
     "eu"
@@ -6274,6 +6284,7 @@
   },
   "more-geno-media-circle": {
    "email": "datenschutz@geno-media-circle.de",
+   "language": "de",
    "name": "Geno Media Circle GmbH",
    "only": [
     "eu"
@@ -6672,6 +6683,16 @@
    "source": "reported, with evidence",
    "website": "https://listsa.co.za"
   },
+  "more-live-data-solutions": {
+   "email": "dpo@livedata-solutions.com",
+   "name": "Live Data Solutions",
+   "only": [
+    "eu"
+   ],
+   "rights_url": "",
+   "source": "reported, with evidence",
+   "website": "https://www.livedata-solutions.com"
+  },
   "more-lloyd-james-media-resident": {
    "email": "compliance@lloydjames.com",
    "name": "Lloyd James Media Ltd (RESIDENT)",
@@ -6744,6 +6765,7 @@
   },
   "more-media-information-systems-deutschland": {
    "email": "datenschutz@mismail.de",
+   "language": "de",
    "name": "Media Information Systems Deutschland GmbH",
    "only": [
     "eu"
@@ -7046,6 +7068,7 @@
   },
   "more-panadress-marketing-intelligence": {
    "email": "datenschutz@panadress.de",
+   "language": "de",
    "name": "panadress marketing intelligence GmbH",
    "only": [
     "eu"
@@ -7338,7 +7361,9 @@
    "website": "https://www.ramper.com.br"
   },
   "more-rb-information-services": {
+   "business": true,
    "email": "ruediger.birkenbach@rbinformationservices.de",
+   "language": "de",
    "name": "RB Information Services",
    "only": [
     "eu"
@@ -7581,6 +7606,7 @@
   },
   "more-sterreichische-post-ag": {
    "email": "team-datenschutz@post.at",
+   "language": "de",
    "name": "Österreichische Post AG",
    "only": [
     "eu"
@@ -7822,6 +7848,16 @@
    "source": "reported, with evidence",
    "website": "https://www.weendeal.com"
   },
+  "more-wellpack": {
+   "email": "contact_rgpd@wellpack.fr",
+   "name": "Wellpack",
+   "only": [
+    "eu"
+   ],
+   "rights_url": "",
+   "source": "reported, with evidence",
+   "website": "https://wellpack.fr"
+  },
   "more-wyty": {
    "email": "",
    "name": "Wyty",
@@ -7853,6 +7889,7 @@
   },
   "more-yasni": {
    "email": "datenschutz@yasni.de",
+   "language": "de",
    "name": "yasni GmbH",
    "only": [
     "eu"

@@ -16,23 +16,27 @@ def profile(place, country='', region=''):
     return {'place': place, 'country': country, 'region': region, 'city': '', 'name': 'Test Example', 'email': 'test@example.com'}
 
 
+def in_batch(code):
+    return {key for key, row in coverage.reviewed(code).items() if not row.get('business')}
+
+
 class WorldEvidenceTests(unittest.TestCase):
     def test_every_setup_choice_has_evidence_and_no_global_fallback(self):
         cached = {'custom': {'name': 'Unknown', 'only': list(laws.PLACES), 'email': 'fake@example.com'}}
         for place in laws.PLACES:
             with self.subTest(place=place):
-                state = dict(brokers=cached.copy(), profile=profile(place, 'Nigeria' if place == 'other' else ''), requests={})
+                state = dict(brokers=cached.copy(), profile=profile(place, {'other': 'Nigeria', 'eu': 'Germany'}.get(place, '')), requests={})
                 review = batch.plan(state)
                 items = review['letters'] + review['forms']
                 eligible = {row['key'] for row in items}
-                self.assertTrue(items)
+                self.assertEqual(bool(items), place != 'macao')  # only sellers of work contacts and one browser control there
                 self.assertEqual(len(eligible), len(items))
                 self.assertTrue(all(row['evidence'].startswith('https://') for row in items))
                 self.assertFalse(any(k.startswith(('app-', 'tel-', 'custom')) for k in eligible))
                 self.assertFalse(state['requests'])
                 self.assertFalse(state.get('business'))
                 if place not in regions.PLACES:
-                    self.assertEqual(eligible, set(coverage.reviewed(review['market'])))
+                    self.assertEqual(eligible, in_batch(review['market']))
                     self.assertFalse(any(row.get('number_required') for row in items))
                     self.assertFalse(any(k.startswith('step-') for k in eligible))
                     self.assertFalse(review['controls'])
@@ -77,6 +81,10 @@ class WorldEvidenceTests(unittest.TestCase):
                 self.assertFalse(row.get('same_as'))
                 self.assertTrue(row['email'] or addresses.form_url(row).startswith('https://'))
                 self.assertTrue(row['evidence'].startswith('https://'))
+
+    def test_state_names_keep_small_words_in_lower_case(self):
+        self.assertEqual(coverage.label('US-DC'), 'District of Columbia')
+        self.assertEqual(coverage.label('US-WV'), 'West Virginia')
 
     def test_state_and_country_boundaries(self):
         def names(where):
@@ -142,7 +150,7 @@ class WorldBatchTests(FdbCase):
         state = storage.load()
         self.assertEqual(state['profile']['batch_country'], 'DE')
         self.assertEqual(state['profile']['country'], '')
-        self.assertEqual({r['broker'] for r in state['requests'].values()}, set(coverage.reviewed('DE')))
+        self.assertEqual({r['broker'] for r in state['requests'].values()}, in_batch('DE'))
         self.run_cli('d')
         self.assertEqual(set(storage.load()['requests']), set(state['requests']))
         self.assertFalse(tracker.send_queue(state, 100, scheduled=True))
@@ -157,7 +165,7 @@ class WorldBatchTests(FdbCase):
         with server, no_wait, mock.patch.dict(os.environ, {'FDB_SMTP_HOST': 'smtp.example.com', 'FDB_SMTP_PASS': 'app-password-for-test'}):
             self.run_cli('s')
             self.run_cli()
-        expected = [b['email'] for b in coverage.reviewed('GB').values() if b['email']]
+        expected = [b['email'] for b in coverage.reviewed('GB').values() if b['email'] and not b.get('business')]
         self.assertGreater(len(expected), 20)
         self.assertCountEqual([str(msg['To']) for msg in seen['messages']], expected)
         self.assertEqual([r['ref'] for r in records.unsent(storage.load())], [unrelated['ref']])
@@ -195,21 +203,68 @@ class WorldBatchTests(FdbCase):
         self.assertFalse(review['unchanged'])
         batch.prepare(self.state, review)
         tracker.redraft(self.state)
-        self.assertEqual({r['broker'] for r in self.state['requests'].values()}, set(coverage.reviewed('FR')))
+        self.assertEqual({r['broker'] for r in self.state['requests'].values()}, in_batch('FR'))
         self.assertTrue(all(r['law'] == 'policy' for r in self.state['requests'].values()))
         self.assertEqual(len(records.unsent(self.state)), len(review['letters']))
         self.assertFalse(laws.covers('other', {'only': ['eu']}))
 
     def test_skip_before_drafting_and_refresh_afterwards(self):
         self.state['profile'] = profile('new_zealand')
-        roster.skip_brokers(self.state, 'MoltSets')
+        first = batch.plan(self.state)
+        name = (first['letters'] + first['forms'])[0]['name']
+        roster.skip_brokers(self.state, name)
         review = batch.plan(self.state)
-        self.assertIn('MoltSets', review['skipped'])
+        self.assertIn(name, review['skipped'])
         batch.prepare(self.state, review)
         before = set(self.state['requests'])
         roster.unwanted_business(self.state, refresh=True)
         self.assertEqual(set(self.state['requests']), before)
         self.assertFalse(tracker.prepare(self.state))
+
+    def test_sellers_leave_every_batch_and_stay_reachable_by_choice(self):
+        broad = batch.plan(dict(profile=profile('eu'), brokers={}, requests={}))
+        self.assertFalse(broad['letters'] + broad['forms'])
+        self.assertTrue(broad['sellers_left_out'])
+        for place, country, key in [('eu', 'Germany', 'more-b2b-datenbank-de'), ('eu', 'Germany', 'more-moltsets'),
+                                    ('uk', '', 'more-kaspr'), ('other', 'Philippines', 'more-arounddeal')]:
+            with self.subTest(key=key, place=place):
+                seller = coverage.catalog()[1][key]
+                state = dict(profile=profile(place, country), brokers={}, requests={})
+                roster.take(state, dict(coverage.market_sellers(), **{key: seller}))
+                review = batch.plan(state)
+                self.assertNotIn(key, {row['key'] for row in review['letters'] + review['forms']})
+                self.assertIn(seller['name'], review['sellers_left_out'])
+                full = batch.plan(state, True)
+                self.assertIn(key, {row['key'] for row in full['letters'] + full['forms']})
+                self.assertFalse(full['sellers_left_out'])
+                form = not seller['email']
+                self.assertFalse(tracker.eligible_first(state, key, seller, '', form))
+                self.assertTrue(tracker.eligible_first(state, key, seller, seller['name'].lower(), form))
+                state['business'] = True
+                self.assertTrue(tracker.eligible_first(state, key, seller, '', form))
+                switched = batch.plan(state)
+                self.assertIn(key, {row['key'] for row in switched['letters'] + switched['forms']})
+        elsewhere = dict(profile=profile('brazil'), brokers=coverage.market_sellers(), requests={}, business=True)
+        self.assertNotIn('more-arounddeal', regions.available(elsewhere))
+
+    def test_everyone_reaches_every_documented_company_in_every_market(self):
+        for place, country in [('eu', 'Germany'), ('uk', ''), ('other', 'Uganda'), ('other', 'Cuba'), ('canada_other', ''), ('brazil', '')]:
+            with self.subTest(place=place, country=country):
+                state = dict(profile=profile(place, country), brokers={}, requests={})
+                full = batch.plan(state, True)
+                self.assertEqual({row['key'] for row in full['letters'] + full['forms']}, set(coverage.reviewed(full['market'])))
+                self.assertFalse(state.get('business'))
+
+    def test_mcp_everyone_needs_its_own_approval(self):
+        self.state['profile'] = profile('eu', 'Germany')
+        storage.save(self.state)
+        first = mcp_server.call_tool('fdb_optout_all', {})
+        with self.assertRaises(errors.Oops):
+            mcp_server.call_tool('fdb_optout_all', {'action': 'draft', 'approved': first['review_code'], 'everyone': 'yes'})
+        full = mcp_server.call_tool('fdb_optout_all', {'everyone': 'yes'})
+        self.assertGreater(len(full['letters']), len(first['letters']))
+        mcp_server.call_tool('fdb_optout_all', {'action': 'draft', 'approved': full['review_code'], 'everyone': 'yes'})
+        self.assertIn('more-b2b-datenbank-de', {r['broker'] for r in storage.load()['requests'].values()})
 
     def test_mcp_approval_is_bound_to_current_market(self):
         self.state['profile'] = profile('eu', 'Germany')

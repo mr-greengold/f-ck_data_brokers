@@ -1,5 +1,5 @@
 {
- "about": "Data brokers that are on no official registry. Each entry needs a name, a privacy email or a privacy page, and a link to evidence that the company sells, rents or shares personal information. Every address here was read on the company's own pages on the date in \"checked\". A company that holds people of one place only lists it in \"only\" (the place names this tool uses, such as \"eu\"), and nobody living elsewhere is made to write to it. A company that sells the contact details of people at work (name, job, work email and phone, for sales teams) has \"business\": true, and nobody writes to it unless they turn that on. Entries are reviewed before they are merged. \"looked_at\" names companies that were checked and not added, with the reason, so nobody checks them twice. \"dead\" lists registry addresses that cannot receive mail, or that answer they are not read for privacy requests or cannot match a request that names a person, or whose company says on its own pages that it takes requests only through its form or by phone, with the reason; the company takes the address another registry lists for it. \"found\" gives, by registry key, the address read on the company's own pages for a company the registries leave with no working address, or only the request page when the company takes requests nowhere else; a working registry address always wins. \"same\" says, by registry key, that two entries are one company when a typo keeps their names from matching. \"left_out\" gives the reason a company receives no letters or form sheets. \"also\" lists its other registry keys. For services that match people by browser, device or other pseudonymous identifiers, \"identifier_step\" explains how to use the \"rights_url\" yourself. These links appear under \"more\".",
+ "about": "Data brokers that are on no official registry. Each entry needs a name, a privacy email or a privacy page, and a link to evidence that the company sells, rents or shares personal information. Every address here was read on the company's own pages on the date in \"checked\". A company that holds people of one place only lists it in \"only\" (the place names this tool uses, such as \"eu\"), and nobody living elsewhere is made to write to it. A company that sells the contact details of people at work (name, job, work email and phone, for sales teams) has \"business\": true, and nobody writes to it unless they turn that on. A company that answers in German has \"language\": \"de\", and gets the German letter from people who chose it. Entries are reviewed before they are merged. \"looked_at\" names companies that were checked and not added, with the reason, so nobody checks them twice. \"dead\" lists registry addresses that cannot receive mail, or that answer they are not read for privacy requests or cannot match a request that names a person, or whose company says on its own pages that it takes requests only through its form or by phone, with the reason; the company takes the address another registry lists for it. \"found\" gives, by registry key, the address read on the company's own pages for a company the registries leave with no working address, or only the request page when the company takes requests nowhere else; a working registry address always wins. \"same\" says, by registry key, that two entries are one company when a typo keeps their names from matching. \"left_out\" gives the reason a company receives no letters or form sheets. \"also\" lists its other registry keys. For services that match people by browser, device or other pseudonymous identifiers, \"identifier_step\" explains how to use the \"rights_url\" yourself. These links appear under \"more\".",
  "brokers": [
   {
    "name": "Acxiom Deutschland GmbH",
@@ -81,7 +81,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "AZ Direct Österreich GmbH",
@@ -92,7 +93,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "beDirect GmbH & Co. KG",
@@ -102,7 +104,9 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "business": true,
+   "checked": "2026-12-25",
+   "language": "de"
   },
   {
    "name": "BigDataCorp",
@@ -166,7 +170,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "Choose Leads Limited",
@@ -347,7 +352,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "DPIT GmbH",
@@ -357,7 +363,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "Dun & Bradstreet (Denmark)",
@@ -527,7 +534,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "Global Group TDA Germany GmbH",
@@ -658,7 +666,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "MEDIAPOSTE",
@@ -710,7 +719,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "People Trace UK Ltd",
@@ -751,7 +761,9 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "business": true,
+   "checked": "2026-12-25",
+   "language": "de"
   },
   {
    "name": "Reverse Australia",
@@ -858,7 +870,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "Iper Direkte AS",
@@ -1156,7 +1169,8 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-21"
+   "checked": "2026-12-21",
+   "language": "de"
   },
   {
    "name": "Justdial",
@@ -1201,7 +1215,6 @@
    "only": [
     "india"
    ],
-   "business": true,
    "checked": "2026-12-22"
   },
   {
@@ -2237,6 +2250,26 @@
    "checked": "2026-12-08"
   },
   {
+   "name": "Live Data Solutions",
+   "email": "dpo@livedata-solutions.com",
+   "website": "https://www.livedata-solutions.com",
+   "evidence": "https://www.livedata-solutions.com/politique-de-confidentialite",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-24"
+  },
+  {
+   "name": "Wellpack",
+   "email": "contact_RGPD@wellpack.fr",
+   "website": "https://wellpack.fr",
+   "evidence": "https://wellpack.fr/politique-de-confidentialite/",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-24"
+  },
+  {
    "name": "Assurland",
    "email": "donneespersonnelles@assurland.com",
    "website": "https://www.assurland.com",
@@ -2335,26 +2368,27 @@
     "eu"
    ],
    "business": true,
-   "checked": "2026-12-11"
+   "checked": "2026-12-11",
+   "language": "de"
   },
   {
    "name": "AmazingHiring, Inc.",
    "website": "https://amazinghiring.com",
    "rights_url": "https://amazinghiring.com/gdpr-form",
    "evidence": "https://amazinghiring.com/privacy-policy",
-   "checked": "2026-12-21",
-   "business": true
+   "checked": "2026-12-25"
   },
   {
    "name": "B2B-Datenbank.de",
-   "email": "connect@b2b-datenbank.de",
+   "email": "datenschutz@b2b-datenbank.de",
    "website": "https://www.b2b-datenbank.de",
-   "evidence": "https://www.b2b-datenbank.de/",
+   "evidence": "https://b2b-datenbank.de/datenschutz",
    "only": [
     "eu"
    ],
    "business": true,
-   "checked": "2026-12-11"
+   "checked": "2026-12-25",
+   "language": "de"
   },
   {
    "name": "N.F.O Software Development Ltd. (me.app)",
@@ -2403,7 +2437,8 @@
     "eu"
    ],
    "business": true,
-   "checked": "2026-12-11"
+   "checked": "2026-12-11",
+   "language": "de"
   },
   {
    "name": "Dun & Bradstreet Deutschland GmbH",
@@ -2415,7 +2450,8 @@
     "eu"
    ],
    "business": true,
-   "checked": "2026-12-11"
+   "checked": "2026-12-11",
+   "language": "de"
   },
   {
    "name": "Binary House LLC (Coresignal)",
@@ -2434,7 +2470,8 @@
     "eu"
    ],
    "business": true,
-   "checked": "2026-12-11"
+   "checked": "2026-12-11",
+   "language": "de"
   },
   {
    "name": "Kompass International SASU",
@@ -4565,9 +4602,26 @@
   "privcy@theswarm.com": "Checked 2026-12-05. California lists this address for Swarm Holdings, Inc. with a letter missing: its privacy policy and the Oregon and Texas registries all give privacy@theswarm.com. Reported in issue 80.",
   "support@meadleybrothers.com": "Checked 2026-12-15. Texas lists the general support mailbox of My Lead Hawk, LLC (Meadley Bros.). Its contact page offers it for questions about lists, files and accounts, and it answers a privacy request with an order-support auto-reply. Its privacy policy names another address for deletion and opt-out requests; see \"found\".",
   "tgonzalez@maxmind.com": "Checked 2026-12-01. It is one employee's own work mailbox, not read for privacy requests. MaxMind wrote that day asking that requests stop going there and go to privacy@maxmind.com, which opens a ticket for its privacy team. Its privacy policy gives privacy@maxmind.com for privacy questions, rights requests and appeals.",
-  "consumer.documents@lexisnexisrisk.com": "Checked 2026-12-20. LexisNexis Risk Solutions lists online, postal and phone requests on its consumer privacy page. The three registries list this documents mailbox. Use the published privacy choices in \"found\"."
+  "consumer.documents@lexisnexisrisk.com": "Checked 2026-12-20. LexisNexis Risk Solutions lists online, postal and phone requests on its consumer privacy page. The three registries list this documents mailbox. Use the published privacy choices in \"found\".",
+  "licensing.erm@corelogic.com": "Checked 2026-12-24. Texas lists this mailbox for CoreLogic Solutions, LLC. The company answers a privacy request that it is only for communications with state regulators and that it does not accept privacy requests by email. Reported in issue 278; see \"found\"."
  },
  "found": {
+  "ca-1401": {
+   "name": "TrueData Solutions, Inc.",
+   "checked": "2026-12-25",
+   "why": "https://www.truedata.co says the registered company now operates as Twine Data, Inc. and takes opt-out, access and deletion requests at this address.",
+   "preferred": true,
+   "email": "privacy@twinedata.com",
+   "rights_url": "https://twinedata.com"
+  },
+  "or-data-00461": {
+   "name": "PEBBLEPOST INC",
+   "checked": "2026-12-25",
+   "why": "The registry misspells its site as pebbepost.com. The policy at https://www.pebblepost.com/privacy-policy, now under the name Verastance, gives this address.",
+   "preferred": true,
+   "email": "privacy@verastance.com",
+   "rights_url": "https://www.pebblepost.com/privacy-policy"
+  },
   "ca-1501": {
    "name": "Agile Education Marketing, LLC",
    "email": "personal_data_opt_out@agile-ed.com",
@@ -4794,6 +4848,13 @@
    "preferred": true,
    "checked": "2026-12-20",
    "why": "The consumer privacy page links to the online form for deletion and opt-out requests and gives postal and phone alternatives. Check which identity details the chosen request requires before proceeding."
+  },
+  "tx-20260143": {
+   "name": "CoreLogic Solutions, LLC",
+   "rights_url": "https://www.cotality.com/legal/online-privacy-portal",
+   "preferred": true,
+   "checked": "2026-12-24",
+   "why": "CoreLogic is now Cotality. https://www.cotality.com/legal/privacy-policy takes requests to know, delete, correct and opt out through this portal, or by phone for California residents. The registry lists a mailbox for state regulators."
   }
  },
  "same": {
@@ -5057,6 +5118,15 @@
   }
  },
  "left_out": {
+  "ca-1043": {
+   "name": "Explorium Inc.",
+   "checked": "2026-12-25",
+   "why": "Read 2026-12-25. https://www.explorium.ai/privacy/ says it has ceased operations and deleted the data it held, and that opt-out and deletion requests can no longer be submitted.",
+   "also": [
+    "or-data-00257",
+    "tx-20250167"
+   ]
+  },
   "or-data-00266": {
    "name": "PEEKYOU LLC",
    "checked": "2026-11-29",
@@ -5230,6 +5300,28 @@
    ],
    "identifier_step": "Use Your Privacy Choices to opt out of tracking by cookie or mobile advertising ID.",
    "rights_url": "https://pubmatic.com/legal/your-privacy-choices/"
+  },
+  "ca-1574": {
+   "name": "Cuebiq Group, LLC",
+   "checked": "2026-12-24",
+   "why": "Cuebiq answers that it has no name, address or phone number, only the mobile advertising ID of a device, and cannot check a request without it (issue 199). Its request form asks for that ID.",
+   "also": [
+    "or-data-00125",
+    "tx-20240160"
+   ],
+   "identifier_step": "Use Cuebiq’s request form for each phone you use. It explains how to find the mobile advertising ID it asks for.",
+   "rights_url": "https://cuebiq.com/privacy-request/"
+  },
+  "ca-1013": {
+   "name": "Vistar Media Inc.",
+   "checked": "2026-12-24",
+   "why": "Vistar answers a named letter by asking for a mobile device identifier (issue 199). Its privacy notice says it generally has no names or email addresses connected to the device records it holds.",
+   "also": [
+    "or-data-00388",
+    "tx-20260024"
+   ],
+   "identifier_step": "Use Vistar’s privacy choices page for each phone you use. It explains how to find the mobile advertising ID.",
+   "rights_url": "https://www.vistarmedia.com/privacy-choices"
   }
  }
 }
