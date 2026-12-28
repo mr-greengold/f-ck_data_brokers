@@ -3,10 +3,11 @@
 import contextlib
 import io
 import json
+import time
 from pathlib import Path
 from unittest import mock
 
-from fuck_data_brokers import commands, errors, laws, mcp_server, person, regions, storage, templates, tracker
+from fuck_data_brokers import cli, commands, errors, laws, mcp_server, person, regions, storage, templates, tracker
 
 from .support import FdbCase
 
@@ -142,12 +143,143 @@ class ProfileTests(FdbCase):
         self.assertEqual(self.state['profile']['place'], 'canada_other')
         self.assertEqual(self.state['profile']['name'], 'Avery Exampleton', 'nothing they typed was thrown away')
         self.assertIn('Pick one number from the list', shown.getvalue())
-        # A missing name on a fresh profile keeps the other answers and asks again.
+        # One check needs two answers, so it runs after the last question: a country that names another place than the one
+        # picked. On a fresh profile setup then keeps every answer and asks again.
         self.state['profile'] = None
-        answers = iter(['', 'avery@example.com', '', '', '', '', '', str(list(laws.PLACES).index('other') + 1), 'Avery Exampleton', '', '', '', '', '', '', ''])
+        answers = iter(['Avery Exampleton', 'avery@example.com', '', '', 'Taiwan', '', '', str(list(laws.PLACES).index('other') + 1), '', '', '', '', '', '', '', str(list(laws.PLACES).index('taiwan') + 1)])
+        with mock.patch('builtins.input', lambda prompt='': next(answers)), contextlib.redirect_stdout(io.StringIO()) as shown:
+            commands.do_setup(self.state)
+        self.assertEqual((self.state['profile']['name'], self.state['profile']['country'], self.state['profile']['place']), ('Avery Exampleton', 'Taiwan', 'taiwan'))
+        self.assertIn('Try again; press Enter to keep an answer.', shown.getvalue())
+
+    def test_a_slip_in_setup_is_asked_again_at_its_own_question(self):
+        # Reported on #300: "y" at the catch-all domain question was found only after the last question, and setup then began
+        # again at the name. Every answer that can be judged on its own is now judged where it is given.
+        asked = []
+        answers = iter(['', 'Avery Exampleton', 'avery at example', 'avery@example.com', 'avery@example.com', 'other@example', 'other@example.org', 'n',
+                        'y', 'optout.example.net', '', '', '', str(list(laws.PLACES).index('other') + 1)])
+        with mock.patch('builtins.input', lambda prompt='': asked.append(prompt) or next(answers)), contextlib.redirect_stdout(io.StringIO()) as shown:
+            commands.do_setup(self.state)
+        said = shown.getvalue()
+        times = [sum(prompt.startswith(start) for prompt in asked) for start in ('Your full legal name', 'Your email address', 'Other emails', 'Is your first address', 'Your own catch-all domain', 'Country or territory')]
+        self.assertEqual(times, [2, 2, 3, 1, 2, 1])
+        for sentence in ('Enter your full legal name as you use it.', 'That does not look like an email address.', 'The other email has to be different from the first one.',
+                         'That does not look like a domain, such as optout.example.com. Press Enter to leave it blank.'):
+            self.assertIn(sentence, said)
+        self.assertNotIn('Try again', said, 'nothing was left for the check after the last question')
+        self.assertIn('such as optout.example.com', next(prompt for prompt in asked if 'catch-all' in prompt), 'the question shows what it asks for, so it does not read as yes or no')
+        profile = self.state['profile']
+        self.assertEqual((profile['name'], profile['email'], profile['email2'], profile['alias_domain']), ('Avery Exampleton', 'avery@example.com', 'other@example.org', 'optout.example.net'))
+        # A wrong answer never takes the place of a saved one: Enter at the question asked again keeps the saved domain.
+        answers = iter(['', '', '', '', 'y', '', '', '', '', ''])
+        with mock.patch('builtins.input', lambda prompt='': next(answers)), contextlib.redirect_stdout(io.StringIO()) as shown:
+            commands.do_setup(self.state)
+        self.assertEqual(self.state['profile']['alias_domain'], 'optout.example.net')
+        self.assertIn('That does not look like a domain', shown.getvalue())
+        self.assertNotIn('Press Enter to leave it blank', shown.getvalue(), 'Enter keeps the saved domain here, and "-" clears it')
+        # With nothing saved, Enter at the question asked again leaves it blank.
+        self.state['profile'] = None
+        answers = iter(['Avery Exampleton', 'avery@example.com', '', 'n', '', '', '', '', str(list(laws.PLACES).index('other') + 1)])
         with mock.patch('builtins.input', lambda prompt='': next(answers)), contextlib.redirect_stdout(io.StringIO()):
             commands.do_setup(self.state)
-        self.assertEqual((self.state['profile']['name'], self.state['profile']['place']), ('Avery Exampleton', 'other'))
+        self.assertNotIn('alias_domain', self.state['profile'])
+
+    def test_what_setup_refuses_at_a_question_is_what_saving_refuses(self):
+        for field, answer in (('name', '12345'), ('name', ''), ('email', 'avery at example'), ('email', ''), ('email2', 'a@example.org, nope'), ('email2', 'AVERY@example.com'), ('alias_domain', 'y'), ('alias_domain', 'optout example net')):
+            given = {'name': 'Avery Exampleton', 'email': 'avery@example.com', 'email2': '', 'alias_domain': '', field: answer}
+            wrong = person.slip(field, answer, given['email'])
+            self.assertTrue(wrong, (field, answer))
+            with self.assertRaises(errors.Oops) as refused:
+                person.set_profile({}, given['name'], given['email'], '', '', '', 'other', given['email2'], False, given['alias_domain'])
+            self.assertEqual(str(refused.exception), wrong, (field, answer))
+        for field, answer in (('name', 'Avery Exampleton'), ('email', 'avery@example.com'), ('email2', ''), ('email2', 'a@example.org, b@example.net'), ('alias_domain', ''),
+                              ('alias_domain', '@OptOut.Example.net'), ('city', '!'), ('country', ''), ('region', '42')):
+            given = {'name': 'Avery Exampleton', 'email': 'avery@example.com', 'email2': '', 'alias_domain': '', 'city': '', 'country': '', 'region': '', field: answer}
+            self.assertEqual(person.slip(field, answer, given['email']), '', (field, answer))
+            person.set_profile({}, given['name'], given['email'], given['city'], given['region'], given['country'], 'other', given['email2'], False, given['alias_domain'])
+
+    def test_an_address_is_read_once_however_long_it_is(self):
+        # A pattern used to judge an address, and on a long run of dots it tried every way to split them: 32,000 took five
+        # seconds and 200,000 took minutes, with every other command waiting. An assistant can hand setup any text.
+        for address in ('avery@example.com', 'a@b.c', 'avery+brokers@mail.example.org', '\u00e9t\u00e9@ex\u00e4mple.org', 'a@b..c'):
+            self.assertTrue(person.address_like(address), address)
+        for text in ('', 'avery', 'avery@', '@example.com', 'avery@example', 'avery@.com', 'avery@example.', 'a@b@c.d', 'avery @example.com', 'avery@exam ple.com',
+                     'avery@example.com\n', 'avery\u00a0x@example.com', '@', '@.', 'a@.'):
+            self.assertFalse(person.address_like(text), ascii(text))
+        long_ones = ('a@' + '.' * 200000 + '@', 'a@' + 'b.' * 100000 + ' c', '@' * 200000, '.' * 200000, 'a' * 200000 + '@' + 'b' * 200000)
+        started = time.perf_counter()
+        for text in long_ones:
+            self.assertEqual(person.slip('email', text), 'That does not look like an email address.')
+            self.assertEqual(person.slip('email2', 'other@example.org, ' + text, 'avery@example.com'), 'That does not look like an email address.')
+            answer = mcp_server.mcp_reply({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'fdb_setup', 'arguments': {'name': 'Avery Exampleton', 'email': text, 'place': 'other'}}})['result']
+            self.assertEqual((answer['isError'], answer['content'][0]['text']), (True, 'That does not look like an email address.'))
+        self.assertTrue(person.address_like('a@' + '.' * 200000 + 'b'))
+        self.assertLess(time.perf_counter() - started, 20, 'the first of these alone used to take minutes')
+
+    def test_a_domain_is_read_once_and_judged_as_before(self):
+        # The catch-all domain is judged the way the address is: in one pass, with no pattern, and with the same answer.
+        for domain in ('optout.example.com', 'a.bc', 'x-1.mail.example.net', '1.2.ab', '-.ab'):
+            self.assertTrue(person.domain_like(domain), domain)
+        for text in ('', 'y', 'example', '.com', 'example.', 'example.c', 'example.c0m', 'exa mple.com', 'example..com', 'Example.com', 'ex\u00e4mple.com', 'example.com\n',
+                     'a@example.com', 'example.co m', '.', '..'):
+            self.assertFalse(person.domain_like(text), ascii(text))
+        for answer in ('@OptOut.Example.net', ' optout.example.net '):  # lower case, and an "@" in front or a space around it left off, as before
+            self.assertEqual(person.slip('alias_domain', answer), '')
+            self.assertEqual(person.set_profile({}, 'Avery Exampleton', 'avery@example.com', '', '', '', 'other', alias_domain=answer)['alias_domain'], 'optout.example.net')
+        started = time.perf_counter()
+        for text in ('-' * 400000, ('-' * 50 + '.') * 8000 + '!', '.' * 400000, 'ab.' * 130000 + 'c'):
+            self.assertEqual(person.slip('alias_domain', text), 'That does not look like a domain, such as optout.example.com.')
+            with self.assertRaises(errors.Oops):
+                person.set_profile({}, 'Avery Exampleton', 'avery@example.com', '', '', '', 'other', alias_domain=text)
+        self.assertLess(time.perf_counter() - started, 20)
+
+    def test_a_detail_with_a_control_character_is_never_saved_or_shown(self):
+        # An assistant could save a name carrying the codes a terminal obeys: one renames the window, one clears it. The
+        # next setup printed that name as the answer Enter keeps, and "status" and the password question showed it too.
+        refused = 'That has a control character in it, which cannot be shown or sent. Type it again without it.'
+        for field, value in (('name', 'Avery\x1b]0;renamed\x07 Exampleton'), ('email', 'avery\x1b[2J@example.com'), ('email2', 'other\x07@example.org'),
+                             ('city', 'Sample\x1b[2Jville'), ('region', 'C\x00A'), ('country', 'Sample\x9b2Jland'), ('city', 'Sample\x7fville')):
+            details = {'name': 'Avery Exampleton', 'email': 'avery@example.com', 'place': 'other', field: value}
+            answer = mcp_server.mcp_reply({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'fdb_setup', 'arguments': details}})['result']
+            self.assertEqual((answer['isError'], answer['content'][0]['text']), (True, refused), (field, ascii(value)))
+            self.assertEqual(person.slip(field, value, 'avery@example.com'), refused, (field, ascii(value)))
+        self.assertIsNone(storage.load().get('profile'), 'nothing of it was saved')
+        # A tab or a line end inside an answer is a space, as before, and the marks some names are written with are kept.
+        saved = person.set_profile(self.state, '\u0639\u0644\u06cc\u200c\u0631\u0636\u0627 Exampleton', 'avery@example.com', 'Sample\tville\nEast', '', '', 'other')
+        self.assertEqual((saved['name'], saved['city']), ('\u0639\u0644\u06cc\u200c\u0631\u0636\u0627 Exampleton', 'Sample ville East'))
+        self.assertEqual(person.slip('name', '\u0639\u0644\u06cc\u200c\u0631\u0636\u0627 Exampleton'), '')
+        self.assertEqual(person.slip('city', 'Sample\tville'), '')
+        # The marks that turn the letters after them around cannot be seen and come along with a copied address. They are
+        # left out and not refused: no address is shown backwards, and nobody retypes one for a character they cannot see.
+        saved = person.set_profile(self.state, '\u202aAvery Exampleton\u202c', '\u202aavery@example.com\u202c', 'Sample\u2067ville\u2069', '', '', 'other', 'other\u202e@example.org')
+        self.assertEqual((saved['name'], saved['email'], saved['email2'], saved['city']), ('Avery Exampleton', 'avery@example.com', 'other@example.org', 'Sampleville'))
+        self.assertEqual(person.slip('email', '\u202aavery@example.com\u202c'), '')
+        self.assertEqual(person.slip('email2', '\u202aavery@example.com\u202c', 'avery@example.com'), 'The other email has to be different from the first one.')
+        for domain, kept in (('\u202aoptout.example.net\u202c', 'optout.example.net'), ('\u202e', None)):  # the question and saving agree on these too
+            self.assertEqual(person.slip('alias_domain', domain), '')
+            self.assertEqual(person.set_profile({}, 'Avery Exampleton', 'avery@example.com', '', '', '', 'other', alias_domain=domain).get('alias_domain'), kept)
+        # A mark alone is no answer: setup takes it for a blank, and does not go on to ask about an address that is not there.
+        fresh, asked = {'profile': None, 'brokers': {}, 'requests': {}}, []
+        answers = iter(['Avery Exampleton', '\u202aavery@example.com\u202c', '\u202e', '\u202e', '', '', '', str(list(laws.PLACES).index('other') + 1)])
+        with mock.patch('builtins.input', lambda prompt='': asked.append(prompt) or next(answers)), contextlib.redirect_stdout(io.StringIO()) as shown:
+            commands.do_setup(fresh)
+        self.assertFalse(any(prompt.startswith('Is your first address') for prompt in asked) or 'Try again' in shown.getvalue())
+        self.assertEqual((fresh['profile']['email'], fresh['profile'].get('email2'), fresh['profile'].get('alias_domain')), ('avery@example.com', None, None))
+        # One saved before they were refused is read without them by every command, and kept that way.
+        self.state['profile'] = {'name': 'Avery\x1b]0;renamed\x07 Example\x9b2Jton\u202e', 'email': '\u202aavery@example.com\u202c', 'city': 'Sample\x1b[2Jville', 'region': '', 'country': '', 'place': 'other'}
+        storage.save(self.state)
+        self.state = storage.load()
+        self.assertEqual((self.state['profile']['name'], self.state['profile']['email']), ('Avery ]0;renamed  Example 2Jton', 'avery@example.com'))
+        with contextlib.redirect_stdout(io.StringIO()) as shown:
+            self.assertEqual(cli.main(['status']), 0)
+        self.assertIn('Avery ]0;renamed  Example 2Jton', shown.getvalue())
+        self.assertTrue(person.showable(shown.getvalue().replace('\n', '')) and '\u202e' not in shown.getvalue())
+        asked, answers = [], iter([''] * 8)
+        with mock.patch('builtins.input', lambda prompt='': asked.append(prompt) or next(answers)), contextlib.redirect_stdout(io.StringIO()) as shown:
+            commands.do_setup(self.state)
+        self.assertEqual(asked[0], 'Your full legal name [Avery ]0;renamed  Example 2Jton]: ')
+        self.assertTrue(all(person.showable(text.replace('\n', '')) for text in asked + [shown.getvalue()]))
+        self.assertEqual((self.state['profile']['name'], self.state['profile']['city']), ('Avery ]0;renamed Example 2Jton', 'Sample [2Jville'))
 
     def test_a_californian_is_told_about_the_states_own_service(self):
         answers = iter(['Avery Exampleton', 'avery@example.com', '', '', '', '', '', '1'])

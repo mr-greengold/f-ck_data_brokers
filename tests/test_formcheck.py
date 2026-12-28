@@ -223,6 +223,16 @@ class FormCheckTests(FdbCase):
             self.assertNotIn('Cookie', sent.headers)
             self.assertIn('fuck_data_brokers', sent.headers['User-agent'])
 
+    def test_an_address_with_other_letters_is_sent_encoded(self):
+        broker = self.form_broker()
+        for url, sent in [('https://broker1.example.com/form/—suite?q=Straße', 'https://broker1.example.com/form/%E2%80%94suite?q=Stra%C3%9Fe'),
+                          ('https://broker1.example.com/café/a%20b?x=1&y=%C3%9F#top', 'https://broker1.example.com/caf%C3%A9/a%20b?x=1&y=%C3%9F#top'),
+                          ('https://broker1.example.com/a%20b?x=[1]', 'https://broker1.example.com/a%20b?x=[1]')]:
+            with mock.patch.object(urllib.request.OpenerDirector, 'open') as opened:
+                opened.return_value.__enter__.return_value.read.return_value = b'<form></form>'
+                formcheck.read_page(url, broker)
+                self.assertEqual(opened.call_args[0][0].full_url, sent)
+
     def test_every_hop_of_a_redirect_is_checked_before_it_is_asked_for(self):
         hop, asked = formcheck.StayOnTheirSite(self.form_broker()), urllib.request.Request('https://broker1.example.com/privacy')
         self.assertEqual(hop.redirect_request(asked, None, 302, 'Found', {}, 'https://privacyportal.onetrust.com/webform/a/b').full_url, 'https://privacyportal.onetrust.com/webform/a/b')
@@ -340,6 +350,25 @@ class FormCheckTests(FdbCase):
         self.assertEqual(formcheck.form_link(reply, broker, profile), 'https://privacyportal.onetrust.com/webform/t/delete')
         self.assertEqual(formcheck.form_link('Confirm: https://broker1.example.com/confirm/avery@example.com', broker, profile), '')
         self.assertEqual(formcheck.form_link('See https://broker1.example.com/req-1a2b3c4d/form', broker, profile, 'req-1a2b3c4d'), '')
+
+    def test_a_link_a_mail_shows_cut_short_is_not_kept_as_their_form(self):
+        # Issue 297: a reply showed its form link with "…" where the end was. Kept as written it was no address, and no page.
+        broker, profile = self.form_broker(), self.state['profile']
+        whole = 'https://privacyportal.onetrust.com/webform/11111111-2222-3333-4444-555555555555/66666666-7777-8888-9999-000000000000'
+        for cut in (whole[:-17] + '\u2026', whole[:-17] + '...', whole[:-17] + '...,', whole[:-17] + '..!', whole[:60] + '\u2026' + whole[-8:], 'https://broker1.example.com/privacy/delete-my-da\u2026'):
+            self.assertEqual(formcheck.form_link('Please use our form: ' + cut + ' Thank you.', broker, profile), '', cut)
+            self.assertEqual(formcheck.form_link('Use <a href="' + whole + '">' + cut + '</a> or ' + cut, broker, profile), whole, 'the whole link behind it is kept')
+        for ending in ('.', ',', '?!', '.,'):
+            self.assertEqual(formcheck.form_link('Our form is at ' + whole + ending + ' Thank you.', broker, profile), whole, 'one full stop after a link ends the sentence')
+        # One an older copy kept is not used: the request falls back to their own page, as if the mail had named no form.
+        request = self.sent_request()
+        broker = self.state['brokers'][request['broker']]
+        own = formcheck.request_form(self.state, request)
+        self.assertTrue(own)
+        request['form_url'] = whole[:-17] + '\u2026'
+        self.assertEqual(formcheck.request_form(self.state, request), own)
+        request['form_url'] = whole
+        self.assertEqual(formcheck.request_form(self.state, request), whole)
 
     def test_a_use_our_form_reply_keeps_its_link_and_checkform_reads_it(self):
         request = self.sent_request()
