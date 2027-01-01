@@ -1,6 +1,6 @@
 """A confirmation that names only some of the addresses a broker was given: one follow-up, naming only the others."""
 
-from fuck_data_brokers import person, records, replies, roster, tracker
+from fuck_data_brokers import person, records, replies, roster, templates, tracker
 
 from .support import REGISTRY, FdbCase
 
@@ -49,6 +49,18 @@ class PartialConfirmationTests(FdbCase):
         again = replies.read_reply(self.state, self.request['ref'], FIRST_ONLY)
         self.assertEqual((again['answer'], self.request['state']), (None, 'done'))
 
+    def test_a_letter_in_german_is_followed_up_the_same_way(self):
+        for place, letter in (('switzerland', templates.swiss_german_letter), ('germany', templates.german_letter)):
+            with self.subTest(place=place):
+                self.request.update(state='sent', answers=[], body=letter(self.state['profile'], self.request['ref'])[1])
+                self.assertEqual(templates.addresses_given(self.request['body']), {FIRST, SECOND, THIRD})
+                result = replies.read_reply(self.state, self.request['ref'], FIRST_ONLY)
+                self.assertEqual((result['answer'] or {}).get('kind'), 'partial')
+                self.assertIn(SECOND + ' and ' + THIRD, result['answer']['body'])
+                self.request.update(state='sent', answers=[])
+                result = replies.read_reply(self.state, self.request['ref'], 'We found no data associated with your email address.')
+                self.assertIsNotNone(result['answer'], 'they searched for one address only')
+
     def test_a_masked_address_on_a_confirmation_page(self):
         result = replies.read_reply(self.state, self.request['ref'], PAGE)
         self.assertEqual(result['kind'], 'received')
@@ -74,6 +86,7 @@ class PartialConfirmationTests(FdbCase):
                       'Von: {0} <{0}>\nGesendet: Dienstag, 8. Dezember 2026 20:05', 'Am 09.12.2026 um 20:03 schrieb {0}:',
                       'Le jeu. 10 déc. 2026 à 20:01, <{0}> a écrit :', 'Il 10/12/2026 20:01, {0} ha scritto:',
                       'Da: {0} <{0}>\nInviato: giovedì 10 dicembre 2026 20:01', 'De: [{0}]\nEnviado: 9/12/2026, 20:01',
+                      'Original request from {0}:', 'Original message from <{0}>:',
                       'Från: {0} <{0}>\nSkickat: den 15 december 2026 20:00\n[You don\'t often get email from {0}. Learn why]'):
             quoted = '\n\n' + quote.format(FIRST) + '\n'
             self.request.update(state='sent', answers=[])
@@ -84,6 +97,14 @@ class PartialConfirmationTests(FdbCase):
             result = replies.read_reply(self.state, self.request['ref'], FIRST_ONLY + quoted)
             self.assertEqual(result['answer']['kind'], 'partial', quote)
             records.clear_mail(self.state, lambda item: True, sent=False)
+
+    def test_the_original_request_line_is_not_the_address_they_searched(self):
+        # Issue 199: nothing was found for "the contact details provided", and the line above the quoted letter named one address.
+        nothing = 'We were unable to locate any records associated with the contact details provided.'
+        for quote in ('Original request from ' + FIRST + ':', 'Original request from <' + FIRST + '>:'):
+            self.request.update(state='sent', answers=[])
+            result = replies.read_reply(self.state, self.request['ref'], nothing + '\n\n' + quote + '\n' + self.request['body'])
+            self.assertEqual((result['kind'], result['answer'], self.request['state']), ('no_record', None, 'no_record'), quote)
 
     def test_a_footer_saying_where_the_mail_was_sent_names_no_address(self):
         # Issue 199: a mailing program's footer repeats the address the reply was delivered to. Read as the broker's

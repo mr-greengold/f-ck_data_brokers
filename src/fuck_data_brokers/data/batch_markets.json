@@ -254,6 +254,7 @@
     "austria": "AT",
     "bahamas": "BS",
     "barbados": "BB",
+    "belgium": "BE",
     "belize": "BZ",
     "bhutan": "BT",
     "bosnia_herzegovina": "BA",
@@ -265,6 +266,7 @@
     "ecuador": "EC",
     "el_salvador": "SV",
     "france": "FR",
+    "germany": "DE",
     "guatemala": "GT",
     "guyana": "GY",
     "honduras": "HN",
@@ -285,6 +287,7 @@
     "paraguay": "PY",
     "peru": "PE",
     "philippines": "PH",
+    "portugal": "PT",
     "serbia": "RS",
     "singapore": "SG",
     "south_africa": "ZA",
@@ -579,6 +582,7 @@
       ]
     },
     "more-address-base-kg": {
+      "enforce_market": true,
       "name": "Address-Base GmbH & Co. KG",
       "sources": [
         {
@@ -587,6 +591,7 @@
             "CH",
             "DE"
           ],
+          "note": "Company addresses (B2B) for Germany, Austria and Switzerland only. Its pages offer no private consumer addresses (B2C) and name no other country.",
           "url": "https://www.address-base.de/"
         }
       ]
@@ -940,6 +945,17 @@
           ],
           "note": "Published contact counts for Asia and the Pacific.",
           "url": "https://www.arounddeal.com/blog/unlocking-sales-and-marketing-success-in-the-asia-pacific-region"
+        }
+      ]
+    },
+    "more-art-gallery-france-s-lection-reader-s-digest": {
+      "name": "Art Gallery France (Sélection Reader's Digest)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.selectionclic.com/donnees-personnelles/"
         }
       ]
     },
@@ -1648,6 +1664,17 @@
         }
       ]
     },
+    "more-damart": {
+      "name": "Damart",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.damart.fr/donnees-personnelles-et-cookies"
+        }
+      ]
+    },
     "more-data-bubble-consultancy": {
       "name": "Data Bubble Consultancy Limited",
       "sources": [
@@ -2214,6 +2241,17 @@
         }
       ]
     },
+    "more-dun-bradstreet-austria": {
+      "name": "Dun & Bradstreet Austria GmbH",
+      "sources": [
+        {
+          "markets": [
+            "AT"
+          ],
+          "url": "https://hello.dnb.com/rs/145-JUC-481/images/AT_Datenschutz_Auskunftsdaten_2022-04_External_DE.pdf"
+        }
+      ]
+    },
     "more-dun-bradstreet-czech-republic-and-slovakia": {
       "name": "Dun & Bradstreet Czech Republic and Slovakia",
       "sources": [
@@ -2429,6 +2467,17 @@
             "GB"
           ],
           "url": "https://www.tracegenie.com/privacy.html"
+        }
+      ]
+    },
+    "more-fl-editions-france-loisirs": {
+      "name": "FL EDITIONS (France Loisirs)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.franceloisirs.com/content/6-vie-privee"
         }
       ]
     },
@@ -2829,6 +2878,17 @@
         }
       ]
     },
+    "more-klarsen": {
+      "name": "Klarsen",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.klarsen.com/legal/politique-confidentialite.pdf"
+        }
+      ]
+    },
     "more-kompass-international-sasu": {
       "name": "Kompass International SASU",
       "sources": [
@@ -3089,6 +3149,17 @@
         }
       ]
     },
+    "more-leon-fargues-jours-heureux-nicole-bernard-au-village": {
+      "name": "LEON FARGUES (Jours Heureux, Nicole Bernard, Au Village)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.leonfargues.fr/content/18-charte-de-protection-des-donnees"
+        }
+      ]
+    },
     "more-licensedata": {
       "name": "LicenseData",
       "sources": [
@@ -3152,6 +3223,17 @@
             "US-CA"
           ],
           "url": "https://www.localcrimenews.com/welcome/city/"
+        }
+      ]
+    },
+    "more-malesherbes-publications-la-vie": {
+      "name": "Malesherbes Publications (La Vie)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.lavie.fr/pages/confidentialite"
         }
       ]
     },
@@ -3589,6 +3671,17 @@
         }
       ]
     },
+    "more-mylist": {
+      "name": "myLIST",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.mylist.fr/rgpd/"
+        }
+      ]
+    },
     "more-myoffers-2019": {
       "name": "MyOffers 2019 Limited",
       "sources": [
@@ -3973,6 +4066,17 @@
         }
       ]
     },
+    "more-reder-l-homme-moderne-la-femme-moderne-sedao": {
+      "name": "REDER (L'Homme Moderne, La Femme Moderne, Sedao)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.lhommemoderne.fr/content/109-reglement-general-sur-la-protection-des-donnees"
+        }
+      ]
+    },
     "more-reveal-phone-owner": {
       "name": "Reveal Phone Owner",
       "sources": [
@@ -4048,7 +4152,15 @@
       "sources": [
         {
           "markets": [
-            "CH"
+            "AT",
+            "CH",
+            "DE",
+            "ES",
+            "FR",
+            "IT",
+            "LU",
+            "NL",
+            "PL"
           ],
           "url": "https://www.saz.com/de/direct-marketing-services/address-services"
         }
@@ -4352,6 +4464,17 @@
         }
       ]
     },
+    "more-traditions-du-perigord": {
+      "name": "TRADITIONS DU PERIGORD",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.traditions-perigord.com/content/18-reglement-general-sur-la-protection-des-donnees"
+        }
+      ]
+    },
     "more-truecaller-india": {
       "name": "Truecaller India",
       "sources": [
@@ -4447,6 +4570,17 @@
             "GB"
           ],
           "url": "https://veriform.co.uk/privacy-policy.php"
+        }
+      ]
+    },
+    "more-viniphile-les-vignobles-lalande-moreau": {
+      "name": "Viniphile (Les Vignobles Lalande Moreau)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.viniphile.fr/content/32-politique-de-confidentialite"
         }
       ]
     },
