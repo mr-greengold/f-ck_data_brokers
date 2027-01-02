@@ -108,7 +108,7 @@ You do not need to pay for an email service. Pick whichever is easier.
 
 **The send page (no setup at all).** After writing letters, the tool gives you a page called `send.html` in the `outbox` folder (`optout-send.html` if you ran `optout-all`). Open it in your browser. Each letter has a button that opens it in your email, already addressed and written. Press send. Next. If the button does not open your email, the page also has copy buttons for the address, the subject and the letter. When you are done, run `python fuck_data_brokers.py sent all` so the clock starts.
 
-**Let the tool send them.** Run `python fuck_data_brokers.py send`. It knows the servers for Gmail, Yahoo and iCloud. For other providers, enter the sending server when asked. You can include a port, for example `127.0.0.1:1025`. Use your provider’s *app password*. By default the tool forgets it when it exits.
+**Let the tool send them.** Run `python fuck_data_brokers.py send`. It knows the servers for Gmail, iCloud and Yahoo, including country addresses such as `yahoo.co.uk`. For other providers, enter the sending server when asked. You can include a port, for example `127.0.0.1:1025`. Use your provider’s *app password*. By default the tool forgets it when it exits.
 
 If your mail server refuses one letter, for example as spam or because the broker’s mailbox is full, that letter stays queued, the result says why and the others still go. The next run tries it after the rest. Three refusals in a row stop the run.
 
@@ -141,8 +141,8 @@ Without `--remember`, sign-in happens during `send` or `inbox`. Add `--remember`
 Use the mailbox that owns the alias as your first email in setup. Mark it reply-only and give the addresses brokers know if you want to keep that mailbox out of the letter. Otherwise the letter still lists it for lookup.
 
 1. Set `FDB_SIMPLELOGIN_API_KEY` to your [SimpleLogin API key](https://app.simplelogin.io/dashboard/api_key). Keep it out of command arguments and chat.
-2. Run `python fuck_data_brokers.py setup --simplelogin auto` to create one random alias per broker when sending. To reuse a particular alias, replace `auto` with its numeric ID. Use an enabled alias that forwards only to your configured mailbox. In automatic mode make it your default SimpleLogin mailbox.
-3. Run `send` or `auto --send`. SimpleLogin creates or reuses the broker contact and relays your message through its [reverse alias](https://simplelogin.io/docs/getting-started/send-email/). This requires a plan with sending enabled. A failed lookup leaves the letter queued. Forwarded replies with an unfamiliar sender need manual review with `reply`.
+2. Run `python fuck_data_brokers.py setup --simplelogin auto` to create one random alias per broker when sending. To reuse a particular alias, replace `auto` with its numeric ID. Use an enabled alias that forwards only to your configured mailbox. In automatic mode that mailbox must be added and verified in SimpleLogin. It does not have to be the default one.
+3. Run `send` or `auto --send`. SimpleLogin creates or reuses the broker contact and relays your message through its [reverse alias](https://simplelogin.io/docs/getting-started/send-email/). This requires a plan with sending enabled. A failed lookup leaves the letter queued. `inbox` reads replies that come back through the alias, and SimpleLogin's notice when it refuses to send a letter. A reply from an address that is not the broker's own changes nothing and is listed for you to read.
 
 Draft files still address the broker directly. Use the CLI to send through SimpleLogin. To resume direct sending, run `setup --simplelogin off`. Local alias IDs are retained for reuse. No aliases are deleted.
 
@@ -365,6 +365,7 @@ Pick where you live in setup. The tool uses that choice to select local brokers 
 | Colorado | Colorado Privacy Act | Colorado Attorney General |
 | Connecticut | Connecticut Data Privacy Act | Connecticut Attorney General |
 | Tennessee | Tennessee Information Protection Act | Tennessee Attorney General |
+| Oklahoma | Title 75A, sections 300 to 320, from 1 January 2027 | Oklahoma Attorney General |
 | Another US state | Your state's privacy law | Your state attorney general |
 | Canada, outside Quebec | PIPEDA | Office of the Privacy Commissioner of Canada |
 | Quebec | Law 25 | Commission d'accès à l'information |
